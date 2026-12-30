@@ -1,8 +1,8 @@
-// Instanced traffic with car-following and signalised junctions, plus strolling pedestrians.
+// Instanced traffic with car-following and signalised junctions.
 import * as THREE from 'three';
 import { V, rng, mergeGeos, rand } from '../util.js';
 import { patch } from '../glsl.js';
-import { CITY, SOUTH, DISTRICTS, PITCH, BRIDGE, height, inCity } from './terrain.js';
+import { CITY, SOUTH, DISTRICTS, PITCH, BRIDGE, height } from './terrain.js';
 
 const tag = (g, id) => { g = g.index ? g.toNonIndexed() : g; const n = g.attributes.position.count, a = new Float32Array(n).fill(id); g.deleteAttribute('uv'); g.setAttribute('aI', new THREE.BufferAttribute(a, 1)); return g; };
 function carGeo(kind) { // length along +Z
@@ -34,7 +34,7 @@ export class Traffic {
       m.setColorAt(c.i, new THREE.Color(...(k === 2 ? [.55, .30, .05] : c.col))); L.cars.push(c); this.cars.push(c);
     }
     for (const L of this.lanes) L.cars.sort((a, b) => b.s - a.s);
-    this.t = 0; this._peds(r);
+    this.t = 0;
   }
   _mat() {
     return patch(new THREE.MeshStandardMaterial({ roughness: .3, metalness: .5 }), sh => {
@@ -45,24 +45,12 @@ export class Traffic {
         .replace('#include <emissivemap_fragment>', 'if(vI>3.5)totalEmissiveRadiance+=vec3(1.,.03,.01)*(.4+3.2*uNight);else if(vI>2.5)totalEmissiveRadiance+=vec3(1.,.9,.72)*(.6+9.*uNight);');
     }, 'car');
   }
-  _peds(r) {
-    // low-poly walkers; the stride is animated in the vertex shader (aI: 0 body, 1/2 legs, 3/4 arms)
-    const cap = (a, h, x, y, z) => new THREE.CapsuleGeometry(a, h, 2, 6).translate(x, y, z);
-    const g = mergeGeos([tag(cap(.17, .42, 0, 1.15, 0), 0), tag(new THREE.SphereGeometry(.12, 8, 6).translate(0, 1.66, 0), 5), tag(cap(.075, .62, .09, .42, 0), 1), tag(cap(.075, .62, -.09, .42, 0), 2), tag(cap(.055, .5, .24, 1.12, 0), 3), tag(cap(.055, .5, -.24, 1.12, 0), 4)]);
-    const mat = patch(new THREE.MeshStandardMaterial({ roughness: .9 }), sh => {
-      sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nattribute float aI;uniform float uTime;varying float vI;')
-        .replace('#include <begin_vertex>', `#include <begin_vertex>\nvI=aI;{float ph=uTime*6.5+instanceMatrix[3].x*.7+float(gl_InstanceID);float s=(aI==1.||aI==4.)?1.:-1.;if(aI>.5&&aI<4.5){float py=aI<2.5?.85:1.4;float a=sin(ph)*s*(aI<2.5?.55:.45);vec3 q=transformed;q.y-=py;transformed.y=py+q.y*cos(a);transformed.z=q.y*sin(a)+q.z;}transformed.y+=abs(sin(ph))*.03;}`);
-      sh.fragmentShader = sh.fragmentShader.replace('#include <common>', '#include <common>\nvarying float vI;').replace('#include <color_fragment>', '#include <color_fragment>\nif(vI>4.5)diffuseColor.rgb=vec3(.42,.27,.19);else if(vI>.5&&vI<2.5)diffuseColor.rgb=diffuseColor.rgb*.35+.02;');
-    }, 'ped');
-    const n = 160, m = this.ped = new THREE.InstancedMesh(g, mat, n); m.frustumCulled = false; m.castShadow = true; this.scene.add(m);
-    this.peds = Array.from({ length: n }, (_, i) => { m.setColorAt(i, new THREE.Color(...[[.4, .1, .08], [.1, .2, .4], [.5, .5, .48], [.08, .08, .1], [.42, .34, .12], [.1, .3, .22]][(r() * 6) | 0])); return { x: 0, z: 0, d: 0, v: 1, on: false, flee: 0 }; });
-  }
   destroy(c) { c.dead = 14; c.v = 0; }
   /** cars near a point, for blasts and collisions */
   near(p, r) { const o = []; for (const c of this.cars) if (!c.dead && Math.abs(c.pos.x - p.x) < r && Math.abs(c.pos.z - p.z) < r && Math.abs(c.pos.y - p.y) < r) o.push(c); return o; }
   update(dt, time, p, detail, deckAt) {
     const ph = (time / 24) % 1, goZ = ph < .46, goX = ph > .5 && ph < .96;
-    const far = Math.hypot(p.x - 300, p.z - 700) > 6400; for (const m of this.meshes) m.visible = !far; this.ped.visible = p.y < 260 && !far; if (far) return;
+    const far = Math.hypot(p.x - 300, p.z - 700) > 6400; for (const m of this.meshes) m.visible = !far; if (far) return;
     const m4 = this._m || (this._m = new THREE.Matrix4()), q = this._q || (this._q = new THREE.Quaternion()), e = this._e || (this._e = new THREE.Euler()), S = V(1, 1, 1), O = V(1e-4, 1e-4, 1e-4);
     for (const L of this.lanes) {
       const go = L.ax === 'z' ? goZ : goX, len = L.b - L.a; let ahead = null; const cs = L.cars;
@@ -81,15 +69,6 @@ export class Traffic {
       }
     }
     for (const m of this.meshes) m.instanceMatrix.needsUpdate = true;
-    // pedestrians recycle around the player along the pavements
-    if (this.ped.visible) { this.peds.forEach((c, i) => {
-      const R = 150; if (!c.on || Math.abs(c.x - p.x) > R * 1.2 || Math.abs(c.z - p.z) > R * 1.2) {
-        const alongX = Math.random() < .5, side = Math.random() < .5 ? -1 : 1, off = side * rand(14.2, 16.4), x = p.x + rand(-R, R), z = p.z + rand(-R, R);
-        if (alongX) { c.z = Math.round(z / PITCH) * PITCH + off; c.x = x; c.d = Math.random() < .5 ? Math.PI / 2 : -Math.PI / 2; } else { c.x = Math.round(x / PITCH) * PITCH + off; c.z = z; c.d = Math.random() < .5 ? 0 : Math.PI; }
-        c.v = rand(1.1, 1.7); c.on = inCity(c.x, c.z);
-      }
-      c.x += Math.sin(c.d) * c.v * dt; c.z += Math.cos(c.d) * c.v * dt; e.set(0, c.d, 0); this.ped.setMatrixAt(i, m4.compose(V(c.x, CITY.y, c.z), q.setFromEuler(e), c.on ? S : O));
-    }); this.ped.instanceMatrix.needsUpdate = true; }
     void detail; void height;
   }
 }

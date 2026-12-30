@@ -18,6 +18,7 @@ const POSES = {
   cannon: { shoulderL: [.62, 0, .72], elbowL: [-.62, 0, 0], wristL: [0, 0, .2], fingAL: [0, 0, -1.4], fingBL: [0, 0, -1.6], spine: [-.10, 0, 0], chest: [-.26, 0, 0] },
   rush: { shoulderR: [-3.0, 0, -.12], elbowR: [-.05, 0, 0], fingAR: [0, 0, 1.4], fingBR: [0, 0, 1.6], shoulderL: [.25, 0, .15], elbowL: [-.9, 0, 0], fingAL: [0, 0, -1.4], fingBL: [0, 0, -1.6], chest: [-.05, .28, 0] },
   carry: { shoulderL: [-.62, 0, .16], elbowL: [-1.02, 0, -.12], wristL: [0, 0, 1.2], fingAL: [0, 0, -.2], fingBL: [0, 0, -.3], chest: [-.10, 0, 0] },
+  haul: { shoulderL: [-2.80, 0, .30], elbowL: [-.50, 0, 0], wristL: [0, 0, 1.0], fingAL: [0, 0, -.1], fingBL: [0, 0, -.2], spine: [-.05, 0, 0], chest: [-.10, 0, 0] },
   suitup: { shoulderL: [.05, 0, .62], elbowL: [-.10, 0, 0], wristL: [0, 0, 0], fingAL: [0, 0, .0], fingBL: [0, 0, -.1], hipL: [0, .05, .13], kneeL: [.03, 0, 0], ankleL: [0, 0, -.13], chest: [-.05, 0, 0], head: [-.05, 0, 0] },
 };
 const BODY = ['pelvis', 'spine', 'chest', 'neck', 'head', 'shoulderL', 'shoulderR', 'elbowL', 'elbowR', 'wristL', 'wristR', 'fingAL', 'fingAR', 'fingBL', 'fingBR', 'hipL', 'hipR', 'kneeL', 'kneeR', 'ankleL', 'ankleR'];
@@ -58,6 +59,7 @@ export class Animator {
     if (s.trail) { const T = s.trail, x = clamp(T.x, -1, 1), z = clamp(T.z, -1, 1), w = s.fly || 0; if (w > .02) { const fl = Math.sin(t * 7.3) * .02 * w, f2 = Math.cos(t * 5.9) * .02 * w; for (const S of ['L', 'R']) { const m = S === 'L' ? 1 : -1; add('hip' + S, z * .42 * w + (S === 'L' ? fl : f2), 0, -x * (.40 + .16 * m * Math.sign(x)) * w); add('knee' + S, (Math.abs(x) * .42 * (m * x < 0 ? 1 : .3) + Math.max(0, z) * .35) * w, 0, 0); add('shoulder' + S, z * .30 * w + fl, 0, (-x * .30 + m * Math.abs(x) * .22) * w); add('elbow' + S, -Math.abs(z) * .3 * w, 0, 0); } add('spine', z * .10 * w, 0, -x * .16 * w); add('chest', 0, x * .10 * w, 0); } }
     if (s.cannon) for (const n of BODY) { const p = get(POSES.cannon, n); if (p) mix(n, p, s.cannon * (n.startsWith('hip') || n.startsWith('knee') ? 0 : 1)); }
     if (s.carry) for (const n of BODY) { const p = POSES.carry[n] || (n !== 'chest' && !/^(hip|knee|ankle|spine|pelvis|neck|head)/.test(n) && get(POSES.carry, n)); if (p) mix(n, p, s.carry); }
+    if (s.haul) for (const n of BODY) { const p = POSES.haul[n] || (/^(should|elb|wri|fing)/.test(n) && get(POSES.haul, n)); if (p) mix(n, p, s.haul); }
     if (s.rush) for (const n of BODY) { const p = get(POSES.rush, n); if (p) mix(n, p, s.rush); }
     if (s.look) { add('head', clamp(-s.look[1], -.7, .7) * .6, clamp(s.look[0], -1.1, 1.1) * .6, 0); add('neck', clamp(-s.look[1], -.6, .6) * .3, clamp(s.look[0], -1, 1) * .3, 0); }
     // weight shift and idle fidgets

@@ -24,14 +24,14 @@ const MODELS = {
 const geos = {}; const model = t => geos[t] || (geos[t] = Object.fromEntries(Object.entries(MODELS[t]()).filter(([, k]) => k.l.length).map(([n, k]) => [n, k.geo()])));
 
 export const STATS = {
-  drone: { hp: 42, r: 2.1, name: 'WASP DRONE', xp: 25, boom: .8 }, striker: { hp: 85, r: 2.8, name: 'STRIKER', xp: 45, boom: 1 }, jet: { hp: 170, r: 6, name: 'TALON FIGHTER', xp: 90, boom: 1.8 }, heli: { hp: 260, r: 4.5, name: 'GUNSHIP', xp: 110, boom: 1.9 },
-  sam: { hp: 150, r: 3.4, name: 'SAM LAUNCHER', xp: 70, boom: 1.7, ground: true }, mech: { hp: 620, r: 3.3, name: 'JUGGERNAUT', xp: 180, boom: 2.2, ground: true }, icbm: { hp: 70, r: 3.6, name: 'CRUISE MISSILE', xp: 60, boom: 2.4 },
-  goliath: { hp: 5200, r: 13, name: 'GOLIATH', xp: 1500, boom: 7, ground: true, boss: true }, leviathan: { hp: 3000, r: 15, name: 'LEVIATHAN', xp: 2000, boom: 8, boss: true }, engine: { hp: 620, r: 7, name: 'LIFT ENGINE', xp: 160, boom: 3.2 }, core: { hp: 2400, r: 6.5, name: 'REACTOR CORE', xp: 0, boom: 6 },
+  drone: { hp: 42, r: 2.1, grab: true, name: 'WASP DRONE', xp: 25, boom: .8 }, striker: { hp: 85, r: 2.8, name: 'STRIKER', xp: 45, boom: 1 }, jet: { hp: 170, r: 6, name: 'TALON FIGHTER', xp: 90, boom: 1.8 }, heli: { hp: 260, r: 4.5, name: 'GUNSHIP', xp: 110, boom: 1.9 },
+  sam: { hp: 150, r: 3.4, name: 'SAM LAUNCHER', xp: 70, boom: 1.7, ground: true }, mech: { hp: 760, r: 3.3, name: 'JUGGERNAUT', xp: 180, boom: 2.2, ground: true }, icbm: { hp: 70, r: 3.6, name: 'CRUISE MISSILE', xp: 60, boom: 2.4 },
+  goliath: { hp: 7600, r: 13, name: 'GOLIATH', xp: 1500, boom: 7, ground: true, boss: true }, leviathan: { hp: 4200, r: 15, name: 'LEVIATHAN', xp: 2000, boom: 8, boss: true }, engine: { hp: 900, r: 7, name: 'LIFT ENGINE', xp: 160, boom: 3.2 }, core: { hp: 3600, r: 6.5, name: 'REACTOR CORE', xp: 0, boom: 6 },
 };
 
 export class Enemy {
   constructor(cb, type, pos, o = {}) {
-    const s = STATS[type]; this.cb = cb; this.g = cb.g; this.type = type; this.stat = s; this.name = s.name; const df = this.g.settings.difficulty; this.dk = df === 'hard' ? 1.45 : df === 'easy' ? .6 : 1; this.max = this.hp = s.hp * (df === 'hard' ? 1.25 : df === 'easy' ? .8 : 1); this.r = s.r; this.pos = V().copy(pos); this.vel = V(); this.fwd = V(0, 0, 1); this.up = V(0, 1, 0); this.dead = false; this.t = rand(10); this.fire = rand(1.2, 3.2); this.burst = 0; this.dodgeT = rand(1, 3); this.think = 0; this.home = V().copy(pos); this.tag = o.tag; this.parent = o.parent; this.off = o.off; this.lock = 0; this.los = true; this.hitT = 0; this.flash = 0; this.bank = 0; Object.assign(this, o.set || {});
+    const s = STATS[type]; this.cb = cb; this.g = cb.g; this.type = type; this.stat = s; this.name = s.name; const df = this.g.settings.difficulty; this.dk = df === 'hard' ? 1.25 : df === 'easy' ? .5 : .78; this.max = this.hp = s.hp * (df === 'hard' ? 1.25 : df === 'easy' ? .8 : 1); this.r = s.r; this.pos = V().copy(pos); this.vel = V(); this.fwd = V(0, 0, 1); this.up = V(0, 1, 0); this.dead = false; this.t = rand(10); this.fire = rand(1.2, 3.2); this.burst = 0; this.dodgeT = rand(1, 3); this.think = 0; this.home = V().copy(pos); this.tag = o.tag; this.parent = o.parent; this.off = o.off; this.lock = 0; this.los = true; this.hitT = 0; this.flash = 0; this.bank = 0; Object.assign(this, o.set || {});
     this.root = new THREE.Group(); this.mat = ownMat(); const M = model(type === 'goliath' ? 'mech' : type), mk = n => { const m = new THREE.Mesh(M[n], this.mat); m.castShadow = true; m.receiveShadow = true; return m; }; this.root.add(this.body = mk('body'));
     if (type === 'heli') { this.rotor = mk('rotor'); this.rotor.position.y = 2.3; this.tail = mk('tail'); this.tail.position.set(.25, 1.6, -9.6); this.body.add(this.rotor, this.tail); }
     if (type === 'sam') { this.turret = mk('turret'); this.turret.position.y = 1.8; this.root.add(this.turret); }
@@ -55,10 +55,13 @@ export class Enemy {
     else if (this.vel.lengthSq() > 40 && !this.parent && k < 2) this.cb.wreck(this);
     if (src !== 'silent') this.cb.killed(this, src); this.g.pipe.scene.remove(this.root); this.mat.dispose();
   }
+  /** In the pilot's grip, then on its way through the air. */
+  carried(at, P, dt) { this.pos.copy(at); this.vel.copy(P.vel); this.fwd.set(Math.sin(P.bodyYaw), 0, Math.cos(P.bodyYaw)); this.bank = Math.sin(this.g.time * 22) * .25; this.sync(); void dt; }
+  thrown(a, dt) { this.pos.copy(a.p); this.vel.copy(a.v); this.bank += dt * 14; this.sync(); }
   remove() { this.dead = true; this.g.pipe.scene.remove(this.root); this.mat.dispose(); }
 
   update(dt) {
-    if (this.dead) return; this.t += dt; this.hitT -= dt; this.flash = Math.max(0, this.flash - dt * 7); this.mat.userData.hit.value = this.flash * .7; const P = this.g.player, c = this.center(), to = V().copy(P.pos).sub(c), d = to.length(); this.dist = d; to.divideScalar(d || 1); this.fire -= dt * this.dk; this.dodgeT -= dt;
+    if (this.dead) return; this.t += dt; if (this.held) { this.mat && (this.mat.userData.hit.value = 0); return; } if (this.stun > 0 && !this.sc && !this.stat.ground) { this.stun -= dt; this.vel.multiplyScalar(Math.exp(-1.6 * dt)); this.vel.y -= 9 * dt; this.pos.addScaledVector(this.vel, dt); this.bank += dt * 9; if (this.pos.y < height(this.pos.x, this.pos.z) + 1.5) { this.pos.y = height(this.pos.x, this.pos.z) + 1.5; this.vel.y = Math.abs(this.vel.y) * .4; } this.sync(); return; } this.hitT -= dt; this.flash = Math.max(0, this.flash - dt * 7); this.mat.userData.hit.value = this.flash * .7; const P = this.g.player, c = this.center(), to = V().copy(P.pos).sub(c), d = to.length(); this.dist = d; to.divideScalar(d || 1); this.fire -= dt * this.dk; this.dodgeT -= dt;
     if ((this.think -= dt) < 0) { this.think = rand(.25, .45); this.los = d < 1300 && !this.g.col.ray(V().copy(c).addScaledVector(to, this.r + 1), to, Math.max(0, d - this.r - 3), false); } const active = P.suit && !P.dead && !this.g.cineOn;
     this['ai_' + this.type]?.(dt, P, to, d, active); this.sync(); if (this.rotor) { this.rotor.rotation.y += dt * 34; this.tail.rotation.x += dt * 44; }
     if (this.hp < this.max * .4 && (this.smk = (this.smk || 0) - dt) < 0) { this.smk = this.stat.boss ? .10 : .07; const q = this.sc > 2 ? V().copy(c).add(V(rand(-9, 9), rand(-5, 9), rand(-9, 9))) : c; this.g.fx.smoke(q, 1, this.stat.boss ? 5 : 1.3, [.07, .07, .07], 1.6, V(0, 2, 0), 1); }

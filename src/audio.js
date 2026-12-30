@@ -83,8 +83,8 @@ export class Sound {
   _mn(t, d, v, hp = 1800) { const c = this.ctx, s = c.createBufferSource(); s.buffer = this.noise; const f = c.createBiquadFilter(); f.type = 'highpass'; f.frequency.value = hp; const g = c.createGain(); g.gain.setValueAtTime(v, t); g.gain.exponentialRampToValueAtTime(.0001, t + d); s.connect(f).connect(g).connect(this.mus); s.start(t, rand(2)); s.stop(t + d + .02); }
   music(h, dt) { this.heat = lerp(this.heat || 0, h, 1 - Math.exp(-dt * .8)); }
   /** Suit assistant. Uses the browser's speech engine when available; the subtitle always shows. */
-  say(text, force, who) {
+  say(text, force, who, tone) {
     this.onSay?.(who ? who + ': ' + text : text); if (!this.s.voice || !window.speechSynthesis) return;
-    try { const sy = window.speechSynthesis; if (sy.speaking || sy.pending) { if (!force) return; sy.cancel(); } const u = new SpeechSynthesisUtterance(text); this.vo = this.vo || sy.getVoices().find(v => /en[-_]GB/i.test(v.lang) && /female|sonia|libby|kate|serena|hazel|google/i.test(v.name)) || sy.getVoices().find(v => /^en/i.test(v.lang)); if (this.vo) u.voice = this.vo; u.rate = who ? 1.12 : 1.04; u.pitch = who ? .72 : .95; if (who) { this.vo2 = this.vo2 || sy.getVoices().find(v => /en[-_]US/i.test(v.lang) && v !== this.vo) || this.vo; if (this.vo2) u.voice = this.vo2; } u.volume = clamp(this.s.master * 1.1); sy.speak(u); } catch { /* speech is optional */ }
+    try { const sy = window.speechSynthesis; if (sy.speaking || sy.pending) { if (!force) return; sy.cancel(); } const u = new SpeechSynthesisUtterance(text); this.vo = this.vo || sy.getVoices().find(v => /en[-_]GB/i.test(v.lang) && /female|sonia|libby|kate|serena|hazel|google/i.test(v.name)) || sy.getVoices().find(v => /^en/i.test(v.lang)); if (this.vo) u.voice = this.vo; u.rate = who ? 1.12 : 1.04; u.pitch = who ? .72 : .95; if (tone) { u.rate = tone.rate ?? 1; u.pitch = tone.pitch ?? 1; } if (who) { this.vo2 = this.vo2 || sy.getVoices().find(v => /en[-_]US/i.test(v.lang) && v !== this.vo) || this.vo; if (this.vo2) u.voice = this.vo2; } u.volume = clamp(this.s.master * 1.1); sy.speak(u); } catch { /* speech is optional */ }
   }
 }
