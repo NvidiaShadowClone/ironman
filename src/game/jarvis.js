@@ -17,7 +17,7 @@ export class Jarvis {
     const g = this.g, p = g.player; this.lit = Math.max(0, this.lit - dt); this.a += ((ctl ? 1 : 0) - this.a) * (1 - Math.exp(-8 * dt)); if (!ctl) return; this._mic();
     // one press: J takes the next suit, a number in the air takes that one
     if (inp.pressed('KeyJ')) this.call(this.next());
-    if (p.mode !== 'ground') this.suits().forEach((d, i) => { if (inp.pressed('Digit' + (i + 1))) { inp.hit.delete('Digit' + (i + 1)); this.call(d.id); } });
+    if (p.mode !== 'ground' && !this.g.missions.st?.ask) this.suits().forEach((d, i) => { if (inp.pressed('Digit' + (i + 1))) { inp.hit.delete('Digit' + (i + 1)); this.call(d.id); } });
     if (this.want && !p.swap && !p.asm && !p.dead) { const d = DESIGNS.find(q => q.id === this.want); if (this.ready(d)) { this.want = null; this.call(d.id, true); } else if (MODELS[d.model]?.state === 'missing') this.want = null; }
     // build the flying copies ahead of time, one at a time, so the first change does not stutter
     if ((this.warm -= dt) < 0 && !p.swap && !p.asm) { this.warm = .7; const P = p.pool || (p.pool = {}), d = this.suits().find(q => this.ready(q) && !P[q.id]?.length); if (d) { const s = p._ghost(d, g.save.cols[d.id] || d.cols); p._free(s); } }

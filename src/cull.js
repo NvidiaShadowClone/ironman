@@ -28,7 +28,7 @@ export class Occluder {
       const a0 = Math.ceil((lo + c) / TAU * AZ), a1 = Math.floor((hi + c) / TAU * AZ); if (a1 <= a0) continue; const far = Math.hypot(ax + o.w, az + o.l), near = Math.hypot(Math.max(0, ax - o.w), Math.max(0, az - o.l)), y = o.y - e.y, s = y > 0 ? y / far : y / Math.max(1, near); for (let a = a0; a < a1; a++) put(((a % AZ) + AZ) % AZ, far, s);
     }
     // inside the hangar only the door looks out
-    const hx = e.x - HANGAR.x, hz = e.z - HANGAR.z; if (hx > -29 && hx < 18 && Math.abs(hz) < 17 && e.y > HANGAR.y - 1 && e.y < HANGAR.y + 13) { const a = Math.atan2(24 - hx, -20 - hz), b = Math.atan2(24 - hx, 20 - hz), l = Math.min(a, b) - .03, h = Math.max(a, b) + .03; for (let k = 0; k < AZ; k++) { const t = (k + .5) / AZ * TAU; if (t < l || t > h) put(k, 85, 1e6); } }
+    const hx = e.x - HANGAR.x, hz = e.z - HANGAR.z; if (hx > -29 && hx < 18 && Math.abs(hz) < 17 && e.y > HANGAR.y - 1 && e.y < HANGAR.y + 13) { const a = Math.atan2(24 - hx, -20 - hz), b = Math.atan2(24 - hx, 20 - hz), l = Math.min(a, b) - .03, h = Math.max(a, b) + .03; for (let k = 0; k < AZ; k++) { const t = (k + .5) / AZ * TAU, w = t > Math.PI ? t - TAU : t; if ((t < l || t > h) && !(hx > -8 && w > Math.atan2(-6 - hx, 17.5 - hz) - .03 && w < Math.atan2(21 - hx, 17.5 - hz) + .03)) put(k, 85, 1e6); } }
     for (let a = 0; a < AZ; a++) for (let k = 1; k < ND; k++) { const q = a * ND + k; if (H[q - 1] > H[q]) H[q] = H[q - 1]; }
   }
   /** World box of a mesh, kept until its geometry, instances or position change. */

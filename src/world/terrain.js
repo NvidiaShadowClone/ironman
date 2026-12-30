@@ -113,6 +113,9 @@ export function height(x, z) {
     const q = Math.hypot(x - p.x, z - p.z);
     if (q < p.r + p.f) h = lerp(p.h, h, smooth(p.r, p.r + p.f, q));
   }
+  { // the beach house stands at the edge: a sheer drop to a strip of sand and the bay
+    const fx = x - HANGAR.x, fz = z - HANGAR.z; if (fz > 30 && fz < 420 && fx > -330 && fx < 330) { const e = fz + noise(x / 34, z / 60) * 13 + noise(x / 11, z / 14) * 4, side = smooth(320, 170, Math.abs(fx)), beach = 7 - (fz - 60) * .085, ledge = 16 * smooth(.1, .5, noise(x / 40, z / 24)) * smooth(110, 70, fz); h = lerp(h, Math.min(h, lerp(142, beach + ledge, smooth(45, 71, e))), side); }
+  }
   if (cityD < 420) h = lerp(CITY.y, h, smooth(-20, 420, cityD) * (d < 260 ? smooth(-20, 60, cityD) : 1));
   if (d < 60 && cityD < 0) h = CITY.y;
   return h;
