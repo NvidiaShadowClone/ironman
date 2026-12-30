@@ -1,6 +1,7 @@
 // Sun / moon cycle, sky dome, weather, image-based lighting, rain and lightning.
 import * as THREE from 'three';
 import { G, SKY_FN, NOISE_FN, LAYER, fxMat } from './glsl.js';
+import { karst } from './world/terrain.js';
 import { clamp, lerp, damp, smooth, V, rand, rng } from './util.js';
 
 const C = (r, g, b) => new THREE.Color(r, g, b);
@@ -42,6 +43,20 @@ export function makeNoiseTexture(N = 256) {
   return t;
 }
 
+/** Colour-grading looks: shadow lift, mid-tone gamma, highlight gain, vibrance, contrast. Blended by hour, weather and region. */
+const L = (l, g, n, s, c) => ({ l, g, n, s, c });
+const LOOKS = {
+  day: L([-.002, .001, .009], [1.03, 1.03, 1.02], [1.025, 1.005, .975], 1.08, .20),
+  golden: L([.0, .002, .014], [1.08, 1.03, .99], [1.07, .995, .90], 1.10, .18),
+  night: L([.002, .006, .020], [.97, 1, 1.06], [.94, 1.0, 1.08], 1.04, .26),
+  grey: L([.004, .008, .012], [.98, 1, 1.02], [.96, 1, 1.03], .84, .30),
+  jungle: L([-.002, .004, .006], [1.05, 1.06, 1.03], [1.04, 1.0, .94], 1.04, .16),
+  canyon: L([.004, .0, .010], [1.03, 1, .96], [1.07, 1.0, .91], 1.10, .26),
+  alpine: L([-.004, .002, .014], [.98, 1, 1.03], [.99, 1.005, 1.03], 1.0, .26),
+  studio: L([-.004, .001, .010], [1, 1, 1.01], [1.01, 1, .99], 1.02, .22),
+  none: L([0, 0, 0], [1, 1, 1], [1, 1, 1], 1, .08),
+};
+
 export class Environment {
   constructor(pipe) {
     this.pipe = pipe; const scene = pipe.scene;
@@ -70,7 +85,7 @@ void main(){vec3 d=normalize(vD);
   c+=(vec3(.8,.88,1.)*s*tw*(1.+r.z*2.5)+vec3(.05,.06,.10)*band*mw*1.2)*uNight*smoothstep(0.,.25,d.y)*(1.-uCover*.8);}
  // high cirrus
  if(d.y>.01){vec2 p=d.xz/(d.y+.12)*.09+uTime*.0006;float n=texture2D(uNoise,p*vec2(1.,2.6)).r*.6+texture2D(uNoise,p*vec2(3.1,6.)).g*.4;
-  float ci=smoothstep(.52,.82,n)*smoothstep(.02,.3,d.y)*.5;c=mix(c,uKeyCol*.36+uHorizon*.5,ci*.6);}
+  float n2=texture2D(uNoise,p*vec2(.45,1.3)+.4).g;float ci=smoothstep(.44,.80,n*.7+n2*.42)*smoothstep(.02,.26,d.y);c=mix(c,uKeyCol*.34+uHorizon*.55,ci*.72);}
  #endif
  gl_FragColor=vec4(c,1.);}`;
     const skyVS = 'varying vec3 vD;void main(){vD=position;vec4 p=projectionMatrix*mat4(mat3(viewMatrix))*vec4(position,1.);gl_Position=p.xyww;}';
@@ -130,6 +145,13 @@ void main(){vec3 p=mod(aP*uBox+uOff-cameraPosition,uBox)-uBox*.5;float d=length(
     return (this._studio = this.pmrem.fromScene(s, .02).texture);
   }
 
+  _grade(dt, p, e, night, grey) {
+    const day = 1 - night, gold = day * smooth(.42, .06, e) * (1 - grey), out = smooth(2500, 3400, p.x) * smooth(3900, 2700, -p.z) * (1 - this.indoor), alp = smooth(420, 800, p.y) * smooth(3000, 4400, -p.z);
+    const W = { day: 1, canyon: out * day * 2, alpine: alp * day * 2, jungle: this.kk * day * 2.2, golden: gold * 2.4, night: night * 5, grey: grey * 3, studio: this.indoor * 8 }, T = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]; let sum = 0; for (const k in W) sum += W[k];
+    const flat = L => [...L.l, ...L.g, ...L.n, L.s, L.c]; for (const k in W) flat(LOOKS[k]).forEach((v, i) => { T[i] += v * W[k] / sum; });
+    const N = flat(LOOKS.none), k = this.look === 'natural' ? .25 : this.look === 'vivid' ? 1.35 : 1; T.forEach((v, i) => { T[i] = N[i] + (v - N[i]) * k; }); if (this.look === 'vivid') T[9] += .10;
+    const c = this.gr = this.gr ? this.gr.map((v, i) => damp(v, T[i], 1.6, dt)) : T, G_ = this.pipe.grade; G_.uLift.value.set(c[0], c[1], c[2]); G_.uGam.value.set(c[3], c[4], c[5]); G_.uGain.value.set(c[6], c[7], c[8]); G_.uSat.value = c[9]; G_.uCon.value = c[10];
+  }
   setTime(t) { this.time = ((t % 24) + 24) % 24; }
   setWeather(w, instant) { this.weather = w; this.weatherT = rand(150, 320); if (instant) this.cur = { ...WEATHERS[w] }; }
   setShadowSize(n) { const s = this.sun.shadow; s.mapSize.set(n, n); s.map?.dispose(); s.map = null; }
@@ -162,7 +184,7 @@ void main(){vec3 p=mod(aP*uBox+uOff-cameraPosition,uBox)-uBox*.5;float d=length(
     G.uGround.value.r += G.uKeyCol.value.r * .035; G.uGround.value.g += G.uKeyCol.value.g * .033; G.uGround.value.b += G.uKeyCol.value.b * .028;
     if (night > .3) { G.uGround.value.r += .018 * night; G.uGround.value.g += .013 * night; G.uGround.value.b += .009 * night; }
     G.uCover.value = c.cover; G.uFogA.value = c.fog; G.uFogB.value = lerp(.0011, .0022, clamp(c.fog / .001));
-    G.uRain.value = c.rain; G.uWet.value = damp(G.uWet.value, c.rain > .15 ? 1 : 0, c.rain > .15 ? .12 : .03, dt);
+    const kk = this.indoor ? 0 : karst(camPos.x, camPos.z) * (1 - smooth(900, 2200, camPos.y)); this.kk = damp(this.kk ?? kk, kk, .8, dt); G.uTeal.value = this.kk * .85 * (1 - night) * (1 - g * .6); G.uMist.value = this.kk * lerp(.0012, .0019, g) * (1 + .5 * (1 - smooth(.05, .5, sd.y))); G.uFogA.value += this.kk * .00021; G.uRain.value = c.rain; G.uWet.value = damp(G.uWet.value, c.rain > .15 ? 1 : 0, c.rain > .15 ? .12 : .03, dt);
 
     // key light + texel-snapped shadow frustum that widens with altitude
     const s = this.sun, sc = s.shadow.camera, ext = lerp(130, 620, smooth(20, 700, alt)) * (1 - this.indoor) + 34 * this.indoor;
@@ -175,10 +197,10 @@ void main(){vec3 p=mod(aP*uBox+uOff-cameraPosition,uBox)-uBox*.5;float d=length(
     m.lookAt(dir, V(), UPV); im.copy(m).invert(); f.applyMatrix4(im); f.x = Math.round(f.x / tex) * tex; f.y = Math.round(f.y / tex) * tex; f.applyMatrix4(m);
     s.target.position.copy(f); s.position.copy(f).addScaledVector(dir, 1500);
     s.shadow.normalBias = tex * 2.7; s.shadow.bias = -Math.max(.05, tex * .8) / 3000;
-    this.hemi.color.copy(z).lerp(h, .6); this.hemi.groundColor.copy(G.uGround.value); this.hemi.intensity = hemi * .8;
+    this.hemi.color.copy(z).lerp(h, .6); { const q = this.hemi.color, l = q.r * .3 + q.g * .5 + q.b * .2; q.lerp(C(l * 1.02, l, l * .97), .38 * (1 - night)); } this.hemi.groundColor.copy(G.uGround.value); this.hemi.intensity = hemi * lerp(1.15, .85, night) * (1 + this.kk * (1.0 + night * 1.3));
     this.hemi.intensity += G.uFlash.value * 1.5;
 
-    this.dome.position.copy(camPos);
+    this.dome.position.copy(camPos); this._grade(dt, camPos, sd.y, night, g);
 
     // refresh reflections as the light changes
     if ((this.envT -= dt) < 0) {

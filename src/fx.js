@@ -67,11 +67,11 @@ export class Trail {
 
 const flameGeo = (() => { const p = []; for (let i = 0; i <= 10; i++) { const t = i / 10; p.push(new THREE.Vector2((.55 + .6 * Math.sin(Math.min(1, t * 2.2) * Math.PI * .75)) * (1 - t * t) + .002, -t)); } return new THREE.LatheGeometry(p, 14); })();
 export class Flame {
-  constructor(parent, pos, r, dir = [0, 0, 0], col) {
-    this.r = r; this.m = fxMat({ uniforms: { uK: { value: 0 }, uSeed: { value: rand(9) }, uC: col }, blending: THREE.AdditiveBlending, side: THREE.DoubleSide,
+  constructor(parent, pos, r, dir = [0, 0, 0], col, tail = col) {
+    this.r = r; this.m = fxMat({ uniforms: { uK: { value: 0 }, uSeed: { value: rand(9) }, uC: col, uT: tail }, blending: THREE.AdditiveBlending, side: THREE.DoubleSide,
       vertexShader: 'varying vec2 vUv;varying vec3 vN,vV;void main(){vUv=uv;vec4 p=modelViewMatrix*vec4(position,1.);vN=normalize(normalMatrix*normal);vV=normalize(-p.xyz);gl_Position=projectionMatrix*p;}',
-      fragmentShader: `uniform float uK,uSeed,uTime;uniform vec3 uC;uniform sampler2D uNoise;varying vec2 vUv;varying vec3 vN,vV;void main(){float t=vUv.y;float n=texture2D(uNoise,vec2(vUv.x*2.+uSeed,t*.35-uTime*2.7)).r;float f=pow(abs(dot(vN,vV)),1.6);float a=f*pow(1.-t,1.5)*(.35+1.1*n);float core=pow(f,3.)*pow(1.-t,3.);float dia=.5+.5*cos(t*26.-uTime*2.);
-vec3 c=uC*a*2.2+vec3(1.)*core*(1.6+dia*1.4*smoothstep(.6,1.2,uK));gl_FragColor=vec4(c*min(uK*1.6,1.6),1.);}` });
+      fragmentShader: `uniform float uK,uSeed,uTime;uniform vec3 uC,uT;uniform sampler2D uNoise;varying vec2 vUv;varying vec3 vN,vV;void main(){float t=vUv.y;float n=texture2D(uNoise,vec2(vUv.x*2.+uSeed,t*.35-uTime*2.7)).r;float f=pow(abs(dot(vN,vV)),1.6);float a=f*pow(1.-t,1.5)*(.35+1.1*n);float core=pow(f,3.)*pow(1.-t,3.);float dia=.5+.5*cos(t*26.-uTime*2.);
+vec3 c=mix(uC,uT,smoothstep(.10,.52,t))*a*2.2+mix(vec3(1.),uC,.25)*core*(1.6+dia*1.4*smoothstep(.6,1.2,uK));gl_FragColor=vec4(c*min(uK*1.6,1.6),1.);}` });
     this.mesh = new THREE.Mesh(flameGeo, this.m); this.mesh.position.set(...pos); this.mesh.rotation.set(...dir); this.mesh.layers.set(LAYER.FX); this.mesh.renderOrder = 22; parent.add(this.mesh); this.k = 0;
   }
   set(k, len) { this.k = k; this.mesh.visible = k > .02; const j = 1 + Math.sin(G.uTime.value * 71 + this.r * 999) * .07; this.mesh.scale.set(this.r * (.8 + k * .35), len * j, this.r * (.8 + k * .35)); this.m.uniforms.uK.value = k; }

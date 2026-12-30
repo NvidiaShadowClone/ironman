@@ -1,14 +1,20 @@
 // The ARC armour: lofted body surfaces carrying bevelled plates, on an articulated rigid-joint rig.
 // Convention: the figure faces +Z, its left is +X, limbs hang along -Y. u=0 outer side, .25 front, .5 inner, .75 back.
 import * as THREE from 'three';
-import { V, TAU, clamp, mergeGeos, rng, easeOut, smooth } from '../util.js';
+import { V, TAU, clamp, mergeGeos, rng, easeOut, smooth, lerp } from '../util.js';
 import { patch, NOISE_FN } from '../glsl.js';
+import { MODELS, loadModel, modelMaterial, modelMesh, bakeModel, lockedPlates } from './model.js';
 import { lathe, chamfer, wing } from '../kit.js';
 
 export const PART = { PRIMARY: 0, SECOND: 1, ACCENT: 2, DARK: 3, GLOW: 4, STEEL: 5, VISOR: 6, CLOTH: 7, SKIN: 8, HAIR: 9 };
 const { PRIMARY, SECOND, ACCENT, DARK, GLOW, STEEL, VISOR, CLOTH, SKIN, HAIR } = PART;
 
 export const DESIGNS = [
+  { id: 'strider', model: 'strider', entry: 'back', name: 'Ochre Strider', blurb: 'Pathfinder frame. Exposed servos, woven undersuit, twin back thrusters. Turn rate +10%.', cost: 0, helmet: 0, shoulder: 0, wings: 0, bulk: 1, coat: 0, heft: .52, cols: ['#bd8620', '#2b2d31', '#8b8a86', '#ff8b2e'], tail: '#6a52ff', hue: [.44, .44], mod: { turn: 1.1 } },
+  { id: 'crimson7', model: 'crimson7', name: 'Crimson Seven', blurb: 'Three hundred interlocking plates in red and gold. Blasts +10%.', cost: 0, helmet: 0, shoulder: 0, wings: 0, bulk: 1, coat: .28, cols: ['#a81712', '#c8a064', '#8f959c', '#8fdcff'], hue: [.03, .36, .60, .62], mod: { weapon: 1.1 } },
+  { id: 'crimson3', model: 'crimson3', face: [.012, .078], name: 'Crimson Three', blurb: 'Broad shoulders and a hard right cross. Armour +12%, melee +30%.', cost: 0, helmet: 0, shoulder: 0, wings: 0, bulk: 1.06, coat: .32, cols: ['#941510', '#d6a54e', '#a3a5a8', '#9be2ff'], hue: [.04, .26, .57, .65], mod: { armor: 1.12, melee: 1.3 } },
+  { id: 'gilded42', model: 'gilded42', name: 'Gilded Forty-Two', blurb: 'Gold over red, cut into clean split shells. Top speed +8%.', cost: 0, helmet: 0, shoulder: 0, wings: 0, bulk: 1, coat: .3, cols: ['#8f1510', '#d9a75c', '#8f959c', '#a6e4ff'], hue: [.034, .14, .495, .42], mod: { speed: 1.08 } },
+  { id: 'crimson7b', model: 'crimson7b', name: 'Crimson Ordnance', blurb: 'Deep red heavy variant with thigh racks. Blasts +6%, armour +6%.', cost: 0, helmet: 0, shoulder: 0, wings: 0, bulk: 1.03, coat: .3, cols: ['#8c1210', '#c9a566', '#9aa6b8', '#c4ecff'], hue: [.007, .11, .597, .36], mod: { weapon: 1.06, armor: 1.06 } },
   { id: 'vanguard', name: 'ARC-1 Vanguard', blurb: 'The original field frame. Balanced in every regime.', cost: 0, helmet: 0, shoulder: 0, wings: 0, bulk: 1, cols: ['#78828d', '#e4e8ec', '#2a6df0', '#4fb8ff'], mod: {} },
   { id: 'kestrel', name: 'ARC-2 Kestrel', blurb: 'Stripped plates and a six-vane back. Top speed +12%, armour -10%.', cost: 1800, helmet: 1, shoulder: 1, wings: 1, bulk: .92, cols: ['#4d5864', '#b9c8d6', '#12a5bd', '#59f0ff'], mod: { speed: 1.12, armor: .9 } },
   { id: 'bastion', name: 'ARC-3 Bastion', blurb: 'Siege plating over reinforced joints. Armour +45%, turn rate -12%.', cost: 3200, helmet: 2, shoulder: 2, wings: 0, bulk: 1.16, cols: ['#77796f', '#cfc7ae', '#e0861c', '#ffb347'], mod: { armor: 1.45, turn: .88, melee: 1.5 } },
@@ -252,33 +258,62 @@ const TREE = [
 ];
 export const JOINTS = []; for (const t of TREE) { JOINTS.push(t[0]); if (t[0].endsWith('L')) JOINTS.push(t[0].slice(0, -1) + 'R'); }
 
+const REST = {}; for (const [n, p, x, y, z] of TREE) for (const k of n.endsWith('L') ? [1, -1] : [0]) { const f = q => (k < 0 && q.endsWith('L') ? q.slice(0, -1) + 'R' : q); REST[f(n)] = { p: f(p), o: V(k < 0 ? -x : x, y, z), s: n === 'head' ? 1.07 : n === 'wristL' ? 1.14 : n === 'ankleL' ? 1.16 : 1 }; }
+/** Where flames, beams and shots leave the built-in frames, in joint space (left side). */
+const ANCHORS = { boots: [[0, -.098, -.052, .034], [0, -.098, .072, .028]], palm: [-.030, -.050, 0, .019], back: [.105, -.008, -.205, .036], backRot: [.20, 0, .10], calf: [0, -.21, -.103, .026], core: [0, .168, .20], hand: [-.05, -.05, 0], eye: .08 };
+
 export class SuitRig {
-  constructor(design, { physical = true, cols = design.cols, pilot = true } = {}) {
-    this.root = new THREE.Group(); this.j = { root: this.root }; this.design = design; this.mat = suitMaterial(cols, physical);
-    for (const [n, p, x, y, z] of TREE) for (const s of n.endsWith('L') ? ['L', 'R'] : ['']) { const nm = s ? n.slice(0, -1) + s : n, pn = s && p.endsWith('L') ? p.slice(0, -1) + s : p; const g = new THREE.Group(); g.position.set(s === 'R' ? -x : x, y, z); g.rotation.order = 'YXZ'; this.j[pn].add(g); this.j[nm] = g; if (n === 'head') g.scale.setScalar(1.07); if (n === 'wristL') g.scale.setScalar(1.14); if (n === 'ankleL') g.scale.setScalar(1.16); }
-    this.armor = []; this.under = []; this.asm = 1; this.setDesign(design, cols); void pilot;
+  constructor(design, { physical = true, cols = design.cols } = {}) {
+    this.root = new THREE.Group(); this.j = { root: this.root }; this.physical = physical; this.pmat = suitMaterial(cols, physical); this.glow = new THREE.Color(); this.tail = new THREE.Color(); this.onChange = null;
+    for (const [n, r] of Object.entries(REST)) { const g = new THREE.Group(); g.position.copy(r.o); g.rotation.order = 'YXZ'; this.j[r.p].add(g); this.j[n] = g; }
+    this.armor = []; this.under = []; this.asm = 1; this.setDesign(design, cols);
   }
+  /** Sculpted suits stream in: until one is ready (or if it is missing) the built-in frame stands in. */
   setDesign(design, cols = design.cols) {
-    for (const m of [...this.armor, ...this.under]) m.parent.remove(m); this.armor = []; this.under = []; this.design = design; this.mat.userData.setCols(cols);
-    const G = buildGeometry(design), r = rng(12);
+    for (const m of [...this.armor, ...this.under]) m.parent?.remove(m); if (this.skin) { this.root.remove(this.skin); this.skin.skeleton.dispose(); this.mmat.dispose(); this.mmat.userData.depth.dispose(); this.skin = null; }
+    this.armor = []; this.under = []; this.design = design; this.M = null; const PM = MODELS.pilot?.state === 'ready' ? MODELS.pilot : null; this.pmat.userData.setCols(cols); const M = design.model && MODELS[design.model]; let G;
+    if (M?.state === 'ready') { this.M = M; this.mmat = modelMaterial(M, design, cols, this.physical); this.mmat.envMap = this.env || null; this.skin = modelMesh(M, this.mmat, this.j); this.root.add(this.skin); const f = buildGeometry(DESIGNS.find(d => d.id === 'vanguard')); G = {}; for (const n in f) if (n.startsWith('pod')) G[n] = f[n]; else if (f[n].u) G[n] = { u: f[n].u }; }
+    else { G = buildGeometry(design); if (design.model && M?.state !== 'missing') loadModel(design.model).then(m => { if (m && this.design === design) this.setDesign(design, this.cols || cols); }); }
+    this.cols = cols; this.mat = this.M ? this.mmat : this.pmat; const r = rng(12); this._layout();
     for (const [n, o] of Object.entries(G)) { const j = this.j[n]; if (!j) continue;
-      for (const q of ['f', 'b']) if (o[q]) { const m = new THREE.Mesh(o[q], this.mat); m.castShadow = true; m.receiveShadow = true; const a = r() * TAU, e = r() * 1.2 - .3; m.userData = { d: V(Math.cos(a) * Math.cos(e), Math.sin(e), Math.sin(a) * Math.cos(e)), rx: r() * 8 - 4, ry: r() * 8 - 4, order: { ankle: 0, knee: .1, hip: .2, pelvis: .3, spine: .36, chest: .42, pauldron: .52, shoulder: .55, elbow: .62, wrist: .68, neck: .78, head: .85 }[n.replace(/[LR]$/, '')] ?? .7, moving: o.moving, q }; j.add(m); this.armor.push(m); }
-      if (o.u) { const m = new THREE.Mesh(o.u, this.mat); m.castShadow = true; m.visible = false; j.add(m); this.under.push(m); } }
-    this.setAssembly(this.asm);
+      for (const q of ['f', 'b']) if (o[q]) { const m = new THREE.Mesh(o[q], this.pmat); m.castShadow = true; m.receiveShadow = true; const a = r() * TAU, e = r() * 1.2 - .3; m.userData = { d: V(Math.cos(a) * Math.cos(e), Math.sin(e), Math.sin(a) * Math.cos(e)), rx: r() * 8 - 4, ry: r() * 8 - 4, order: { ankle: 0, knee: .1, hip: .2, pelvis: .3, spine: .36, chest: .42, pauldron: .52, shoulder: .55, elbow: .62, wrist: .68, neck: .78, head: .85 }[n.replace(/[LR]$/, '')] ?? .7, moving: o.moving, q }; j.add(m); this.armor.push(m); }
+      if (o.u) { const m = new THREE.Mesh(o.u, this.pmat); m.castShadow = true; m.visible = false; j.add(m); this.under.push(m); } }
+    if (PM) { for (const m of this.under) m.parent.remove(m); if (!this.pilot) { this.bmat = modelMaterial(PM, { cols: ['#fff', '#fff', '#fff', '#fff'] }, ['#fff', '#fff', '#fff', '#fff'], false); this.bmat.envMap = this.env || null; this.pilot = modelMesh(PM, this.bmat, this.j); this.PJ = PM.H.joints; } this.root.add(this.pilot); this.under = [this.pilot]; }
+    this.setCols(cols); this.setAssembly(this.asm); this.setOpen(this.open || 0, this.face || 0); this.onChange?.();
   }
+  setCols(cols) { this.cols = cols; this.pmat.userData.setCols(cols); this.mat.userData.setCols(cols); this.glow.set(cols[3]); this.tail.set(this.design.tail || cols[3]); }
+  setEnv(e) { this.env = e; if (this.pmat.envMap !== e) this.pmat.envMap = e; if (this.M && this.mmat.envMap !== e) this.mmat.envMap = e; if (this.bmat && this.bmat.envMap !== e) this.bmat.envMap = e; }
+  /** Joint offsets for the worn suit, plus its flame and weapon anchors. */
+  _layout() {
+    const L = this.layout = {}, J = this.M?.H.joints; for (const [n, r] of Object.entries(REST)) L[n] = J && J[n] ? { o: V(...J[n]).sub(J[r.p] ? V(...J[r.p]) : V()), s: 1 } : { o: r.o.clone(), s: 1 * r.s };
+    this.anchors = ANCHORS; if (!J) return; L.pelvis.o.set(...J.pelvis); const A = this.M.H.anchors, rel = (p, j) => [p[0] - J[j][0], p[1] - J[j][1], p[2] - J[j][2]], jav = this.design.id === 'strider';
+    this.anchors = { boots: [[...rel(A.heel, 'ankleL'), .034], [...rel(A.toe, 'ankleL'), .030]], palm: [...rel(A.palm, 'wristL'), jav ? .012 : .020], back: [...rel(A.back, 'chest'), jav ? .044 : .034], backRot: jav ? [.42, 0, .08] : [.25, 0, .10], calf: [...rel(A.calf, 'kneeL'), jav ? .024 : .022], core: rel(A.core || [0, J.chest[1] + .15, A.chestZ], 'chest'), hand: rel(A.palm, 'wristL'), eye: A.eye[1] - J.head[1] };
+    for (const s of ['L', 'R']) { L['pod' + s].o.set(s === 'L' ? -.02 : .02, .15, -.05); }
+  }
+  /** Joint offsets of the pilot out of armour. */
+  _pl(n) { const c = this.PL || (this.PL = {}); if (c[n]) return c[n]; const J = this.PJ, r = REST[n]; return c[n] = J[n] ? { o: V(...J[n]).sub(J[r.p] ? V(...J[r.p]) : V()), s: 1 } : r; }
   /** 0 = pilot only, 1 = fully armoured. `spread` = how far away the plates start. */
   setAssembly(t, spread = 5) {
-    this.asm = t; const done = t >= 1; for (const m of this.under) m.visible = !done; let locked = 0;
+    this.asm = t; const done = t >= 1, w = this.M || this.pilot ? smooth(0, .4, t) : 0; this.bmat?.userData.u.uHd.value.set(0, this.design.face?.[0] || 0, this.design.face?.[1] || 0).multiplyScalar(w); for (const m of this.under) m.visible = !done; let locked = 0;
+    for (const n in REST) { const g = this.j[n], l = this.layout[n], r = this.pilot ? this._pl(n) : REST[n]; if (n.startsWith('pod')) { g.position.x = l.o.x; g.position.z = l.o.z; continue; } g.position.lerpVectors(r.o, l.o, w); g.scale.setScalar(lerp(r.s, l.s, w)); }
+    if (this.M) { const u = this.mmat.userData.u; u.uAsm.value = done ? 2 : t; u.uSpread.value = spread; this.skin.visible = t > 0; for (const m of this.armor) m.visible = false; return lockedPlates(this.M, t); }
     for (const m of this.armor) { const u = m.userData, s = u.order * .72 + (u.q === 'b' ? 0 : .05), k = clamp((t - s) / .22); m.visible = t > 0 && k > 0; if (k >= 1) locked++;
       if (k >= 1) { m.position.set(0, 0, 0); m.rotation.set(0, 0, 0); m.scale.setScalar(1); } else { const e = 1 - easeOut(k), hang = smooth(0, .75, k); m.position.copy(u.d).multiplyScalar(e * spread * (1 - hang * .3)).add(V(0, 0, u.q === 'f' ? .12 : -.12).multiplyScalar(1 - smooth(.85, 1, k))); m.rotation.set(u.rx * e, u.ry * e, 0); m.scale.setScalar(.3 + .7 * Math.min(1, k * 3)); } }
     return locked;
   }
+  /** Swing the plates on their hinges: open 0..1 = whole suit, face = faceplate only, vent = air brakes. */
+  setOpen(open, face = 0, vent = 0) { this.open = open; this.face = face; if (!this.M) return; const u = this.mmat.userData.u; u.uOpen.value = open; u.uFace.value = face; u.uVent.value = vent; if (this.asm >= 1) for (const m of this.under) m.visible = open > .001 || face > .001; }
+  /** Sculpted suits keep their missile racks stowed until a salvo. */
+  showPods(k) { if (this.M) for (const m of this.armor) m.visible = this.asm >= 1 && k > .04; }
+  /** Helmet view: hide what the pilot's own eyes would be inside. */
+  setView(head, chest) { const j = this.j; if (this.M) this.mmat.userData.u.uHide.value.set(head ? 1 : 0, chest ? 1 : 0); else { if (j.head.visible === head) j.head.visible = !head; if (j.neck.visible === head) j.neck.visible = !head; } if (this.M) { j.head.visible = j.neck.visible = true; for (const m of this.under) m.layers.mask = head ? 0 : 1; } j.chest.visible = !chest; }
   setVisible(v) { this.root.visible = v; }
-  dispose() { this.mat.dispose(); }
+  dispose() { this.pmat.dispose(); this.mmat?.dispose(); }
 }
 /** One static merged mesh of a posed suit, for the display bays. */
 export function bakeSuit(design, physical) {
-  const rig = new SuitRig(design, { physical }); for (const [s, k] of [['L', 1], ['R', -1]]) { rig.j['shoulder' + s].rotation.z = k * .16; rig.j['elbow' + s].rotation.x = -.18; rig.j['hip' + s].rotation.z = k * .07; rig.j['ankle' + s].rotation.z = -k * .07; restMoving(rig, s, k); }
-  rig.root.updateMatrixWorld(true); const l = rig.armor.map(m => { const g = m.geometry.clone(); g.applyMatrix4(m.matrixWorld); return g; }); const mesh = new THREE.Mesh(mergeGeos(l), rig.mat); mesh.castShadow = true; mesh.receiveShadow = true; return mesh;
+  const rig = new SuitRig(design, { physical }); for (const [s, k] of [['L', 1], ['R', -1]]) { rig.j['shoulder' + s].rotation.z = k * .16; rig.j['elbow' + s].rotation.x = -.18; rig.j['hip' + s].rotation.z = k * .07; rig.j['ankle' + s].rotation.z = -k * .07; rig.j['fingA' + s].rotation.z = -k * .3; rig.j['fingB' + s].rotation.z = -k * .4; restMoving(rig, s, k); }
+  rig.root.updateMatrixWorld(true); let g; if (rig.M) g = bakeModel(rig.M, rig.j); else g = mergeGeos(rig.armor.map(m => { const q = m.geometry.clone(); q.applyMatrix4(m.matrixWorld); return q; })); rig.design = null;
+  const mesh = new THREE.Mesh(g, rig.mat); mesh.userData.sculpted = !!rig.M; mesh.castShadow = true; mesh.receiveShadow = true; return mesh;
 }
 export function restMoving(rig, s, k) { rig.j['flapUp' + s].rotation.set(.12, 0, 0); rig.j['flapLo' + s].rotation.set(.1, k * -.5, 0); rig.j['calfFlapO' + s].rotation.set(.1, k * 1.0, 0); rig.j['calfFlapI' + s].rotation.set(.1, k * -1.0, 0); rig.j['foreFlap' + s].rotation.set(.1, 0, 0); rig.j['pod' + s].scale.setScalar(.75); rig.j['pod' + s].position.y = .07; }

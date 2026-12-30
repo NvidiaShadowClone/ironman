@@ -1,7 +1,7 @@
 // Ocean and lake surface: refraction from the opaque pass, screen-space reflections, shoreline foam and interactive ripples.
 import * as THREE from 'three';
 import { G, SKY_FN, NOISE_FN, LAYER } from '../glsl.js';
-import { LAKE } from './terrain.js';
+import { LAKE, riverZ, RIVER_Y } from './terrain.js';
 import { V } from '../util.js';
 
 const RIP = 14;
@@ -66,6 +66,8 @@ void main(){
     const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); g.setIndex(idx);
     this.sea = new THREE.Mesh(g, mk(1)); this.sea.frustumCulled = false; this.sea.layers.set(LAYER.WATER); scene.add(this.sea);
     this.lake = new THREE.Mesh(new THREE.CircleGeometry(LAKE.r + 55, 64).rotateX(-Math.PI / 2), mk(.12)); this.lake.position.set(LAKE.x, LAKE.y, LAKE.z); this.lake.layers.set(LAYER.WATER); scene.add(this.lake);
+    { const p = [], ix = []; let k = 0; for (let x = -7130; x <= -2880; x += 10, k += 5) { for (let j = -2; j <= 2; j++) p.push(x, 0, riverZ(x) + j * 42); if (k) for (let j = 0; j < 4; j++) { const a = k - 5 + j; ix.push(a, a + 1, a + 5, a + 1, a + 6, a + 5); } }
+      const rg = new THREE.BufferGeometry(); rg.setAttribute('position', new THREE.Float32BufferAttribute(p, 3)); rg.setIndex(ix); rg.computeBoundingSphere(); this.river = new THREE.Mesh(rg, this.lake.material); this.river.position.y = RIVER_Y; this.river.layers.set(LAYER.WATER); scene.add(this.river); }
   }
   setSSR(n) { for (const m of [this.sea.material, this.lake.material]) { m.defines.SSR = n; m.needsUpdate = true; } }
   ripple(x, z, k = 1) { this.rip[this.ri].set(x, z, G.uTime.value, k); this.ri = (this.ri + 1) % RIP; }

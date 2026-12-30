@@ -28,7 +28,7 @@ export class Hud {
 
   draw(dt) {
     const { c, g, w, h, d } = this, P = g.player, cb = g.combat; c.setTransform(d, 0, 0, d, 0, 0); c.clearRect(0, 0, w, h); this.tm += dt; this.mark = Math.max(0, this.mark - dt * 5); if (!this.mark) this.markK = false; this.bakeMap();
-    this._sub(dt); if (!this.on || g.cineOn && !g.cineHud) return; this.boot = Math.min(1, this.boot + dt / 4.2); const u = this.u, B = this.boot, st = (a, b) => smooth(a, b, B), cx0 = w / 2, cy0 = h / 2; c.lineCap = 'butt'; const gc = P.rig.mat.userData.u.uC.value[4], sr = v => Math.round(255 * Math.pow(clamp(v), 1 / 2.2)); this.main = [sr(gc.r), sr(gc.g), sr(gc.b)].map(v => Math.round(lerp(v, 255, .42)));
+    this._sub(dt); if (!this.on || g.cineOn && !g.cineHud) return; this.boot = Math.min(1, this.boot + dt / 4.2); const u = this.u, B = this.boot, st = (a, b) => smooth(a, b, B), cx0 = w / 2, cy0 = h / 2; c.lineCap = 'butt'; const gc = P.rig.glow, sr = v => Math.round(255 * Math.pow(clamp(v), 1 / 2.2)); this.main = [sr(gc.r), sr(gc.g), sr(gc.b)].map(v => Math.round(lerp(v, 255, .42)));
     // the interface trails head motion slightly, so it feels projected on glass
     const inp = g.input; this.lag[0] = damp(this.lag[0], clamp((inp.fx || 0) * -.35, -18, 18), 9, dt); this.lag[1] = damp(this.lag[1], clamp((inp.fy || 0) * -.35, -14, 14), 9, dt); const cx = cx0 + this.lag[0], cy = cy0 + this.lag[1], hel = g.cam.mode; const S = P.speed; this.spd = damp(this.spd, S, 12, dt);
     if (P.suit || B < 1) {

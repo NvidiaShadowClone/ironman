@@ -1,7 +1,8 @@
 // Procedural city: every building is composed from instanced parts sharing one facade shader.
 import * as THREE from 'three';
 import { rng, noise, weld, V, clamp, smooth, mergeGeos, TAU } from '../util.js';
-import { patch, NOISE_FN, LAYER, fxMat, G, LEAF_PARS, LEAF_COLOR } from '../glsl.js';
+import { patch, NOISE_FN, LAYER, fxMat, G } from '../glsl.js';
+import { oak, sharedLeaf } from './foliage.js';
 import { CITY, PITCH, ROAD, height, BRIDGE } from './terrain.js';
 
 const box = (() => { const g = new THREE.BoxGeometry(1, 1, 1); g.translate(0, .5, 0); g.deleteAttribute('uv'); return g; })();
@@ -287,18 +288,17 @@ export class City {
     const gm = [.10, .11, .12];
     const lamp = mergeGeos([part(cy(.09, .16, 8.4, 0, 0, 0), gm), part(cy(.24, .28, .9, 0, 0, 0), gm), part(bx(3.0, .12, .14, 1.4, 8.35, 0), gm), part(bx(1.1, .14, .34, 2.6, 8.27, 0), gm), part(bx(.95, .05, .26, 2.6, 8.18, 0), [1, .8, .55], 1)]);
     const sig = mergeGeos([part(cy(.11, .15, 6.4, 0, 0, 0), gm), part(bx(7, .14, .14, 3.4, 6.2, 0), gm), part(bx(.42, 1.2, .36, 6.2, 5.7, 0), [.05, .05, .05]), part(bx(.42, 1.2, .36, 3.4, 5.7, 0), [.05, .05, .05]), part(bx(.24, .26, .4, 6.2, 6.08, 0), [1, .1, .05], 2), part(bx(.24, .26, .4, 6.2, 5.32, 0), [.1, 1, .4], 3), part(bx(.24, .26, .4, 3.4, 6.08, 0), [1, .1, .05], 2), part(bx(.24, .26, .4, 3.4, 5.32, 0), [.1, 1, .4], 3)]);
-    const leaf = (r0, x, y, z, k) => { const g = weld(new THREE.IcosahedronGeometry(r0, 2)), p = g.attributes.position; for (let i = 0; i < p.count; i++) { const n = 1 + noise(p.getX(i) * 1.4 + k, p.getZ(i) * 1.4 + p.getY(i)) * .38; p.setXYZ(i, p.getX(i) * n, p.getY(i) * n * .85, p.getZ(i) * n); } g.computeVertexNormals(); g.translate(x, y, z); return part(g, [.055, .095, .025]); };
-    const tree = mergeGeos([part(cy(.10, .2, 3.2, 0, 0, 0, 6).toNonIndexed(), [.12, .085, .06]), leaf(1.9, 0, 4.6, 0, 1), leaf(1.4, .9, 3.9, .6, 5), leaf(1.35, -.9, 4.0, -.5, 9), leaf(1.1, .1, 5.8, -.3, 14)].map(g => g.index ? g.toNonIndexed() : g));
+    const tree = oak(true).scale(.62, .62, .62), treeLo = oak(false).scale(.62, .62, .62), leafMat = sharedLeaf();
     const mat = patch(new THREE.MeshStandardMaterial({ roughness: .7, metalness: .1 }), sh => {
       sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nattribute vec4 aV;varying vec4 vV;varying float vAx;varying vec3 vLp;').replace('#include <begin_vertex>', '#include <begin_vertex>\nvLp=(instanceMatrix*vec4(position,0.)).xyz+instanceMatrix[3].xyz*.37;vV=aV;vAx=step(.5,abs(instanceMatrix[0].x));');
-      sh.fragmentShader = sh.fragmentShader.replace('#include <common>', '#include <common>\nvarying vec4 vV;varying float vAx;' + LEAF_PARS).replace('#include <color_fragment>', 'diffuseColor.rgb=vV.rgb;if(vV.a<.5)' + LEAF_COLOR).replace('#include <normal_fragment_maps>', 'normal=normalize(normal+leafN);')
+      sh.fragmentShader = sh.fragmentShader.replace('#include <common>', '#include <common>\nvarying vec4 vV;varying float vAx;').replace('#include <color_fragment>', 'diffuseColor.rgb=vV.rgb;')
         .replace('#include <emissivemap_fragment>', `float ph=fract(uTime/24.);float go=vAx>.5?step(ph,.46):step(.5,ph)*step(ph,.96);
 if(vV.a>2.5)totalEmissiveRadiance+=vV.rgb*3.*go;else if(vV.a>1.5)totalEmissiveRadiance+=vV.rgb*3.*(1.-go);else if(vV.a>.5)totalEmissiveRadiance+=vV.rgb*(.1+9.*uNight);`);
     }, 'props');
     const m4 = new THREE.Matrix4(), q = new THREE.Quaternion(), up = V(0, 1, 0);
     this.props = [];
     for (const c of sec.values()) for (const [t, g] of [['lamp', lamp], ['sig', sig], ['tree', tree]]) {
-      if (!c[t].length) continue; const im = new THREE.InstancedMesh(g, mat, c[t].length);
+      if (!c[t].length) continue; const im = new THREE.InstancedMesh(g, t === 'tree' ? leafMat : mat, c[t].length); if (t === 'tree') { im.customDepthMaterial = leafMat.userData.depth; im.userData.lod = [tree, treeLo]; const tint = new THREE.Color(); for (let i = 0; i < c[t].length; i++) { const v = .8 + r() * .4; im.setColorAt(i, tint.setRGB(v * .95, v, v * .9)); } }
       c[t].forEach(([x, z, a, s], i) => { im.setMatrixAt(i, m4.compose(V(x, CITY.y, z), q.setFromAxisAngle(up, a), V(s, s, s))); });
       im.computeBoundingSphere(); im.castShadow = true; im.receiveShadow = t === 'tree'; im.matrixAutoUpdate = false; im.userData.k = t === 'tree' ? 1.25 : 1; this.scene.add(im); this.props.push(im);
     }
@@ -326,7 +326,7 @@ float d=length(cameraPosition-vP);float px=mix(.72+.28*sin(q.x*560.)*sin(q.y*280
   }
   update(p, detail) {
     this.parts.cull(p, detail);
-    for (const m of this.props) m.visible = m.boundingSphere.center.distanceTo(p) - m.boundingSphere.radius < detail * .75 * m.userData.k;
+    for (const m of this.props) { const d = m.boundingSphere.center.distanceTo(p) - m.boundingSphere.radius; m.visible = d < detail * .75 * m.userData.k; if (m.userData.lod) { m.geometry = m.userData.lod[d < 90 ? 0 : 1]; m.castShadow = d < 260; } }
     this.ads.visible = Math.hypot(p.x, p.z) < 3500;
   }
 }

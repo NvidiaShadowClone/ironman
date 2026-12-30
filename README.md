@@ -2,7 +2,7 @@
 
 A 3D open-world flight and combat game in the browser. You wear a powered armour suit, launch from a cliff hangar and fly from street level to above the clouds.
 
-Built with Three.js. Every model, texture, sound and piece of music is generated in code, so there is nothing to install or download.
+Built with Three.js. The world, enemies, sound and music are generated in code. The sculpted suits are 3D models that were rigged and cut into moving plates for this game (see Licences). There is nothing to install.
 
 ## Play
 
@@ -24,11 +24,13 @@ You need a desktop browser with WebGL 2, a keyboard and a mouse.
 | Right click | Aim and lock targets. Add left click and hold for a charged shot |
 | Q | Guided missiles, one per lock |
 | E (hold) | Chest cannon |
-| F | Punch, or flying tackle at range |
+| F | Four-hit melee chain, or flying tackle at range |
 | R | Energy shield |
 | Z / X | Barrel roll, breaks missile locks |
-| G | Superhero landing |
-| V | Summon armour, step out of it on the ground, or resupply plating in the air |
+| G | Ground slam |
+| V | Open the suit and step out, call it back, or resupply plating in the air |
+| B | Open or close the faceplate |
+| 1 to 6 | Gestures, on the ground |
 | C | Helmet view |
 | M | Map and missions |
 | Enter | Start the nearby mission |
@@ -36,9 +38,9 @@ You need a desktop browser with WebGL 2, a keyboard and a mouse.
 
 ## What is in it
 
-- **World:** Meridian City with traffic and pedestrians, a suspension bridge, ocean and islands, a mountain range, a lake with waterfalls, forest, a carved canyon and four military sites. It has a day and night cycle and clear, cloudy, fog, rain and storm weather.
+- **World:** Meridian City with traffic and pedestrians, a suspension bridge, ocean and islands, a mountain range, a limestone jungle valley with waterfalls, natural arches and a river, a mountain lake, a carved canyon and four military sites. It has a day and night cycle and clear, cloudy, fog, rain and storm weather.
 - **Missions:** eleven, including training, two time trials, drone waves, a rooftop rescue, missile interception, a jet chase, two base assaults and two bosses.
-- **Suits:** six designs with different stats, four-colour finishes and five upgrade tracks. Progress saves in the browser.
+- **Suits:** two sculpted suits (red and gold) whose plates open so the pilot can step out, plus six code-built frames. Each has its own stats, a four-colour finish and five upgrade tracks. Progress saves in the browser.
 
 ## Performance
 
@@ -51,14 +53,24 @@ Settings has Low, Medium, High and Ultra presets. "Adjust resolution to hold fra
 | `src/main.js` | Boot, game loop, state changes, saving |
 | `src/renderer.js`, `src/glsl.js` | Render pipeline, quality presets, shared shaders |
 | `src/environment.js`, `src/world/` | Sky, weather, terrain, city, water, nature, bases, traffic, collision |
-| `src/player/` | Suit model, animation, flight, camera |
+| `src/world/pbr.js`, `assets/env/` | Rock, ground and bark surface maps (colour, normal, roughness, occlusion) and the shader that blends them |
+| `src/world/karst.js`, `src/world/foliage.js` | Jungle valley landmarks, trees and ferns |
+| `src/player/` | Suit models, animation, flight, camera |
+| `assets/suits/` | Sculpted suits, converted and compressed |
 | `src/combat/` | Weapons, enemies, bosses |
 | `src/game/` | Missions, HUD, menus |
 | `src/audio.js`, `src/fx.js` | Synthesised sound and music, particles |
 | `tools/serve.mjs`, `tools/pack.mjs` | Local server, and the script that builds `ARC.html` |
 
-Run `node tools/pack.mjs` after changing the source to rebuild `ARC.html`.
+Run `node tools/pack.mjs` after changing the source to rebuild `ARC.html`. Extra suits in `assets/suits/` that cannot be redistributed are ignored by git; `node tools/pack.mjs --all` puts them in a local `ARC-full.html`. The game hides any suit whose files are missing.
 
 ## Licences
 
 Three.js is MIT (`vendor/THREE-LICENSE`). The Saira typeface is under the SIL Open Font License (`fonts/OFL.txt`).
+
+Suit models, both under [CC BY 4.0](http://creativecommons.org/licenses/by/4.0/) and changed for this game (rigged, cut into plates, new surface maps):
+
+- Crimson Seven is based on ["Iron Man mark 7"](https://sketchfab.com/3d-models/iron-man-mark-7-6913c1ef4e62485f8d206f6ebafe34f6) by codyc2228.
+- Gilded Forty-Two is based on ["iron man for blender"](https://sketchfab.com/3d-models/iron-man-for-blender-5e7796081e1c41e1b7f39dbff1172381) by [colts43752](https://sketchfab.com/colts43752).
+
+Iron Man is a Marvel character. This is an unofficial fan project.

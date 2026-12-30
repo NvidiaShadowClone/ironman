@@ -3,6 +3,7 @@
 import * as THREE from 'three';
 import { noise, fbm, ridged, smooth, lerp, clamp, V } from '../util.js';
 import { patch, NOISE_FN } from '../glsl.js';
+import { PBR, AO_FRAG } from './pbr.js';
 
 export const PITCH = 130, ROAD = 24;
 export const CITY = { x0: -14, x1: 14, z0: -14, z1: 9, y: 8 };      // block index range and street level
@@ -37,6 +38,21 @@ const gorgeAt = (A, x, z) => { const fx = (x - GF.x0) / GF.s, fz = (z - GF.z0) /
 
 const shoreAt = x => 1420 + noise(x / 900, 3.3) * 170 + noise(x / 260, 9.1) * 40;
 const ANY = V();
+/** 0..1: how much of the limestone jungle shows at a point (west of the hangar and up to the mountain front). */
+export const karst = (x, z) => { const w = Math.max(smooth(1950, 2700, -x) * smooth(1500, 700, z), smooth(1950, 2700, -z) * smooth(2600, 1500, x)); return w * smooth(5200, 3700, -z) * smooth(9200, 7600, -x); };
+/** River that drains the jungle: its winding centre line in z for a given x, and a bed just above the sea. */
+export const riverZ = x => -650 + Math.sin(x / 760) * 420 + Math.sin(x / 310 + 1) * 120;
+function karstHeight(x, z) {
+  const wx = x + noise(x / 240, z / 240) * 70, wz = z + noise(x / 240 + 9, z / 240) * 70, rough = fbm(x / 46, z / 46, 3);
+  const n = noise(wx / 780 + 2.7, wz / 780) + noise(wx / 330, wz / 330 + 4.1) * .42, rv = Math.abs(z - riverZ(x)), dry = smooth(90, 330, rv);
+  let H = 46 + (fbm(x / 420, z / 420, 3) * 26 + 16) * dry;                                               // valley floor
+  H += smooth(-.02, .035, n + rough * .02) * (88 + noise(x / 500, z / 500) * 34) * dry;                 // first bench
+  H += smooth(.20, .245, n + rough * .02) * (118 + noise(x / 610 + 3, z / 610) * 52) * dry;             // plateau
+  H += smooth(.50, .56, n + rough * .02) * (150 + noise(x / 380, z / 380 + 7) * 60) * dry;              // high mesa
+  const t = noise(wx / 230 + 31, wz / 230); H += Math.pow(smooth(.42, .56, t), .8) * (90 + 170 * smooth(-.4, .5, noise(x / 640, z / 640 + 12))) * smooth(120, 260, rv);   // stone pillars
+  H += rough * 9 + smooth(4700, 7800, -x) * (ridged(x / 1500, z / 1500, 5) * 720 + 40);                  // far western peaks
+  return lerp(lerp(26 + rough * 3, 54, smooth(0, 60, rv - 26)), H, Math.max(smooth(20, 110, rv), smooth(6900, 7150, -x), smooth(3000, 2850, -x)));
+}
 
 /** Terrain height without the building colliders. */
 export function height(x, z) {
@@ -48,8 +64,9 @@ export function height(x, z) {
     const inland = smooth(40, 900, d);
     h += (fbm(x / 1300, z / 1300, 5) * 120 + 42) * inland;
     // western forest hills
-    const w = smooth(2000, 4200, -x);
+    const w = smooth(2000, 4200, -x) * smooth(7000, 9000, -x);
     if (w > 0) h += w * inland * (90 + fbm(x / 900 + 7, z / 900, 5) * 230);
+    const kk = karst(x, z); if (kk > 0) h = lerp(h, karstHeight(x, z), kk);
     // northern mountain range
     const m = smooth(2500, 5600, -z + noise(x / 1700, z / 1700) * 900);
     if (m > 0) h += m * (ridged(x / 2600 + 3.1, z / 2600, 8) * 1700 - 150 + ridged(x / 420, z / 420, 4) * 150 - 70 + fbm(x / 90, z / 90, 3) * 18);
@@ -80,6 +97,7 @@ export function height(x, z) {
   // headland that carries the hangar
   const hd = Math.hypot((x - HANGAR.x) * .8, z - HANGAR.z);
   if (hd < 620) h = lerp(h, 142 + fbm(x / 90, z / 90, 4) * 34, smooth(210, 120, hd + noise(x / 50, z / 50) * 34));
+  { const fx = x - HANGAR.x, cone = smooth(-40, 160, fx) * smooth(900, 500, fx) * smooth(fx * .55 + 260, fx * .55 + 120, Math.abs(z - HANGAR.z)); if (cone > 0) h = lerp(h, Math.min(h, 112 - fx * .10), cone); }   // open view from the hangar door
   // waterfall basin: steep cirque with a lake
   const ld = Math.hypot(x - LAKE.x, z - LAKE.z);
   if (ld < 900) {
@@ -96,16 +114,27 @@ export function height(x, z) {
   return h;
 }
 
-/** Surface water level under a point (ocean = 0, mountain lake). */
-export const waterAt = (x, z) => (Math.hypot(x - LAKE.x, z - LAKE.z) < LAKE.r + 40 ? LAKE.y : 0);
+/** Surface water level under a point (ocean = 0, mountain lake, jungle river). */
+export const RIVER_Y = 36;
+export const waterAt = (x, z) => (Math.hypot(x - LAKE.x, z - LAKE.z) < LAKE.r + 40 ? LAKE.y : x < -2880 && x > -7130 && Math.abs(z - riverZ(x)) < 96 ? RIVER_Y : 0);
 export function normalAt(x, z, out = ANY, e = 2) {
   return out.set(height(x - e, z) - height(x + e, z), 2 * e, height(x, z - e) - height(x, z + e)).normalize();
 }
 export const inCity = (x, z) => x > CITY.x0 * PITCH && x < CITY.x1 * PITCH && z > CITY.z0 * PITCH && z < CITY.z1 * PITCH;
 
 const RES = 32;     // quads per chunk side
-const MIN = 256, ROOT = 8192;
+const MIN = 128, ROOT = 8192;
 
+/** Pale karst rock: vertical water streaks, ochre seeps, bedding ledges and moss that settles on anything less than sheer. */
+export const LIMESTONE = `vec3 limestone(vec3 p,vec3 n,float sl,vec4 b,vec4 c,vec4 r2){
+ vec3 w=pow(abs(n),vec3(4.));w.y=0.;w/=max(w.x+w.z,1e-4);
+ #define TX(S) (texture2D(uNoise,p.zy*S)*w.x+texture2D(uNoise,p.xy*S)*w.z)
+ vec4 s1=TX(vec2(.021,.0022)),s2=TX(vec2(.083,.0075)),s3=TX(vec2(.0052,.0048)),s4=TX(vec2(.0085,.043));
+ float streak=s1.r*.45+s2.g*.30+s3.b*.25;vec3 l=mix(vec3(.17,.165,.145),vec3(.47,.45,.385),smoothstep(.30,.66,streak))*(.72+.50*r2.b);
+ l=mix(l,vec3(.40,.31,.20),smoothstep(.50,.70,s3.g*.7+s1.b*.3)*.40);l*=1.-.45*smoothstep(.55,.70,s2.r)*smoothstep(.42,.6,s1.g);
+ l*=1.-.30*smoothstep(.56,.68,s4.r);
+ float moss=smoothstep(.49,.72,s3.r*.55+s1.b*.22+s4.g*.18+(1.-sl)*.55+(r2.r-.5)*.25);
+ return mix(l,mix(vec3(.050,.095,.022),vec3(.140,.205,.045),c.b*.6+r2.g*.4)*(.65+.7*r2.g),moss*.94);}`;
 export function terrainMaterial() {
   const m = new THREE.MeshStandardMaterial({ roughness: .95, metalness: 0 });
   return patch(m, sh => {
@@ -114,7 +143,7 @@ export function terrainMaterial() {
     sh.fragmentShader = sh.fragmentShader.replace('#include <common>', `#include <common>
 varying vec3 vW;varying vec3 vN2;uniform sampler2D uNoise;${NOISE_FN}
 float aal(float d,float w){float f=fwidth(d);return 1.-smoothstep(w-f,w+f,d);}
-float gRough;vec3 gEmit;float gBump;`)
+float gRough,gAO=1.;vec3 gEmit,gN=vec3(0.);float gBump;${PBR}${LIMESTONE}`)
       .replace('#include <color_fragment>', `#include <color_fragment>
 { vec3 n=normalize(vN2);float sl=1.-n.y;vec3 p=vW;float dist=length(cameraPosition-p);
   vec4 a=texture2D(uNoise,p.xz*.0011),b=texture2D(uNoise,p.xz*.013),c=texture2D(uNoise,p.xz*.11);
@@ -133,10 +162,15 @@ float gRough;vec3 gEmit;float gBump;`)
   vec3 red=mix(vec3(.30,.115,.050),vec3(.52,.29,.155),strat*.6+st2*.5)*(.6+.75*r2.b);
   vec3 sand=mix(vec3(.40,.30,.185),vec3(.52,.42,.28),mid)*(.8+.4*fine);
   rock=mix(rock,red,desert);col=mix(col,mix(sand*vec3(.95,.66,.48),vec3(.24,.2,.11),smoothstep(.55,.7,b.g)*.6),desert);
+  // limestone jungle
+  float kw=max(smoothstep(1950.,2700.,-p.x)*(1.-smoothstep(700.,1500.,p.z)),smoothstep(1950.,2700.,-p.z)*(1.-smoothstep(1500.,2600.,p.x)))*(1.-smoothstep(3700.,5200.,-p.z)*.55)*(1.-desert);
+  if(kw>.001){ vec3 lime=limestone(p,n,sl,b,c,r2);
+    rock=mix(rock,lime,kw);float cr=texture2D(uNoise,p.xz*.031).b,cr2=texture2D(uNoise,p.xz*.083).r;vec3 jun=mix(vec3(.022,.050,.012),vec3(.085,.140,.026),smoothstep(.3,.7,cr*.6+cr2*.4))*(.65+.6*fine);{float nd=1.-smoothstep(12.,70.,dist);vec4 lt=texture2D(uNoise,p.xz*.62),lu=texture2D(uNoise,p.xz*1.9);jun*=mix(1.,.45+1.1*lt.b*(.5+lu.r),nd);jun=mix(jun,vec3(.13,.085,.04)*(.5+lu.b),nd*smoothstep(.56,.66,lt.r)*.7);}jun=mix(jun,vec3(.120,.155,.034),smoothstep(.52,.70,a.r)*.55);col=mix(col,jun,kw);
+    float bed=1.-smoothstep(38.,44.,p.y+(b.r-.5)*6.);col=mix(col,mix(vec3(.17,.165,.14),vec3(.34,.33,.29),c.r)*(.7+.5*fine),bed*kw*smoothstep(2500.,2800.,-p.x)); }
   float rk=smoothstep(.20,.38,sl+(r1.b-.5)*.22);
   float alt=p.y+(a.g-.5)*260.+(b.r-.5)*90.;
-  col=mix(col,rock*.9,smoothstep(420.,760.,alt)*(1.-desert)*.85);
-  col=mix(col,rock,rk);
+  col=mix(col,rock*.9,smoothstep(420.,760.,alt)*(1.-desert)*.85*(1.-kw*.8));
+  col=mix(col,rock,mix(rk,smoothstep(.26,.44,sl+(r1.b-.5)*.24),kw));
   float snow=smoothstep(760.,1020.,alt)*(1.-smoothstep(.34,.6,sl))*(1.-desert);
   col=mix(col,vec3(.80,.85,.93)*(.85+.2*fine),snow);
   // shoreline
@@ -144,10 +178,24 @@ float gRough;vec3 gEmit;float gBump;`)
   float wetS=1.-smoothstep(.2,1.8,p.y);
   col=mix(col,sand*mix(1.,.5,wetS),beach);
   if(p.y<0.)col*=.7;
-  gRough=mix(.96,.55,snow*.6);gEmit=vec3(0.);{float fp=length(fwidth(p));gBump=r2.b*.55*(1.-smoothstep(.015,.12,fp))+r1.r*1.5*(1.-smoothstep(.12,.9,fp));}
+  // PBR sets: planar on the ground, upright side projections on rock
+  Srf S=srf0();float rw=mix(rk,smoothstep(.26,.44,sl+(r1.b-.5)*.24),kw)*(1.-beach);
+  if(dist<uDet&&(max(abs(p.x),abs(p.z))>1980.||p.y>12.||p.y<4.)){
+    float gw=1.-smoothstep(.55,.95,rw),bedw=(1.-smoothstep(38.,44.,p.y+(b.r-.5)*6.))*kw*smoothstep(2500.,2800.,-p.x),dry=max(desert,beach),hi=smoothstep(420.,760.,alt)*(1.-desert)*.85*(1.-kw*.8);
+    float wl=max(woods*.75,kw*smoothstep(.38,.60,b.r*.55+c.b*.45))*(1.-dry),wm=kw*smoothstep(.50,.66,a.r)*(1.-wl)*(1.-dry);
+    float wt=(1.-dry)*(1.-bedw)*(1.-hi);
+    if(gw>.02){
+      if(dry>.02)ground(S,gw*dry,6,p,.21);
+      if(max(bedw,hi)*(1.-dry)>.02)ground(S,gw*max(bedw,hi)*(1.-dry),4,p,.24);
+      if(wl*wt>.02)ground(S,gw*wl*wt,2,p,.42);
+      if(wm*wt>.02)ground(S,gw*wm*wt,1,p,.30);
+      if((1.-wl)*(1.-wm)*wt>.02)ground(S,gw*(1.-wl)*(1.-wm)*wt,3,p,.36); }
+    if(rw>.03){if(desert>.5)walls(S,rw,5,p,n,.085);else walls(S,rw,0,p,n,.105);} }
+  finish(S,dist);S.a=mix(S.a,vec3(1.),snow*.85);S.g*=1.-snow*.7;
+  col*=S.a;gN=S.g;gAO=S.o.r;gRough=mix(S.o.g,.55,snow*.6);gEmit=vec3(0.);{float fp=length(fwidth(p));gBump=r2.b*.55*(1.-smoothstep(.015,.12,fp))+r1.r*1.5*(1.-smoothstep(.12,.9,fp));}
   // --- city streets, drawn analytically so they stay crisp at any altitude ---
   float ex=max(abs(p.x)-${(CITY.x1 * PITCH + ROAD / 2).toFixed(1)},max(p.z-${(CITY.z1 * PITCH + ROAD / 2).toFixed(1)},${(CITY.z0 * PITCH - ROAD / 2).toFixed(1)}-p.z));
-  if(ex<0.&&p.y<12.&&sl<.02){
+  if(ex<0.&&p.y<12.&&sl<.02){ gN=vec3(0.);gAO=1.;
     vec2 g=p.xz/${PITCH}.;vec2 id=floor(g+.5);vec2 q=(g-id)*${PITCH}.;vec2 aq=abs(q);     // distance to road centre lines
     float road=max(aal(aq.x,12.),aal(aq.y,12.));
     float inter=aal(aq.x,12.)*aal(aq.y,12.);
@@ -195,7 +243,8 @@ float gRough;vec3 gEmit;float gBump;`)
       .replace('#include <normal_fragment_maps>', `{ float fd=length(vFogV);float k=1.1;float hB=gBump*k;
   vec3 dpx=dFdx(-vViewPosition),dpy=dFdy(-vViewPosition);float hx=dFdx(hB),hy=dFdy(hB);
   vec3 R1=cross(dpy,normal),R2=cross(normal,dpx);float dt=dot(dpx,R1);
-  vec3 gr=sign(dt)*(hx*R1+hy*R2);vec3 nb=abs(dt)*normal-gr*(1.-smoothstep(900.,4500.,fd))*.6;float nl=dot(nb,nb);if(nl>1e-20&&abs(dt)>1e-10)normal=nb/sqrt(nl); }`)
+  vec3 gr=sign(dt)*(hx*R1+hy*R2);vec3 nb=abs(dt)*normal-gr*(1.-smoothstep(900.,4500.,fd))*.6;float nl=dot(nb,nb);if(nl>1e-20&&abs(dt)>1e-10)normal=nb/sqrt(nl);normal=bumpN(normal,gN,.85); }`)
+      .replace('#include <aomap_fragment>', AO_FRAG)
       .replace('#include <emissivemap_fragment>', 'totalEmissiveRadiance+=gEmit;');
   }, 'terrain');
 }
@@ -234,12 +283,12 @@ export class Terrain {
     g.setAttribute('position', new THREE.BufferAttribute(new Float32Array(n * n * 3), 3));
     g.setAttribute('normal', new THREE.BufferAttribute(new Float32Array(n * n * 3), 3));
     g.setIndex(this.index);
-    const m = new THREE.Mesh(g, this.mat); m.receiveShadow = true; m.castShadow = true; m.matrixAutoUpdate = false; this.scene.add(m); return m;
+    const m = new THREE.Mesh(g, this.mat); m.receiveShadow = true; m.castShadow = true; m.matrixAutoUpdate = false; m.renderOrder = 2; this.scene.add(m); return m;   // drawn after everything that may hide it: its shader is the costliest
   }
   _want(x, z, size, cx, cy, cz, out) {
     const dx = Math.max(Math.abs(cx - x - size / 2) - size / 2, 0), dz = Math.max(Math.abs(cz - z - size / 2) - size / 2, 0);
     const d = Math.hypot(dx, dz, Math.max(0, cy - 400) * .8);
-    if (size > MIN && d < size * this.lod) {
+    if (size > MIN && d < size * (size < 2048 && karst(x + size / 2, z + size / 2) > .05 ? this.lod * 1.55 : this.lod)) {
       const h = size / 2; for (let j = 0; j < 2; j++) for (let i = 0; i < 2; i++) this._want(x + i * h, z + j * h, h, cx, cy, cz, out);
     } else out.push([x, z, size, d]);
   }
