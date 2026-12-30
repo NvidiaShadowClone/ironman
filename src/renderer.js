@@ -164,7 +164,7 @@ void main(){vec3 c=S(0.,0.)*4.+(S(-1.,0.)+S(1.,0.)+S(0.,1.)+S(0.,-1.))*2.+S(-1.,
       { tSrc: { value: null }, uPx: { value: new THREE.Vector2() }, uK: { value: 1 } }, { blending: THREE.AdditiveBlending, transparent: true });
     this.grade = { uLift: { value: new THREE.Vector3() }, uGam: { value: new THREE.Vector3(1, 1, 1) }, uGain: { value: new THREE.Vector3(1, 1, 1) }, uSat: { value: 1 }, uCon: { value: .22 }, uCrush: { value: 0 } };
     this.mFinal = pass(`varying vec2 vUv;uniform sampler2D uColor,uDepth,tBloom,tEye;uniform mat4 uInvVP,uPrevVP;uniform vec2 uRes,uSunUv;uniform vec3 uCam;
-uniform float uNear,uFar,uTime,uNight,uSpeed,uDamage,uAb,uFlashS,uBlur,uHelmet,uUnder,uExposure,uSunVis,uFocus,uRainL,uRays,uTeal,uSat,uCon,uView,uCrush;uniform vec2 uHoff;uniform sampler2D uNoise;uniform vec4 uTintF;uniform vec3 uSunCol,uLift,uGam,uGain;${NOISE_FN}${DEPTH}
+uniform vec4 uHaze;uniform float uNear,uFar,uTime,uNight,uSpeed,uDamage,uAb,uFlashS,uBlur,uHelmet,uUnder,uExposure,uSunVis,uFocus,uRainL,uRays,uTeal,uSat,uCon,uView,uCrush;uniform vec2 uHoff;uniform sampler2D uNoise;uniform vec4 uTintF;uniform vec3 uSunCol,uLift,uGam,uGain;${NOISE_FN}${DEPTH}
 // inside of the helmet: distance to the visor opening, positive on the shell
 float visor(vec2 p){p.x=abs(p.x);float k=1.-uHelmet,o=k*1.5;float top=p.y-(.93-.05*smoothstep(.62,.0,p.x)+.02*p.x)-o,side=p.x-1.70+.06*p.y-o*1.2,low=dot(p-vec2(1.34,-.80),vec2(.66,-.75))-o,chin=-p.y-(1.03-.075*smoothstep(.34,.10,p.x))-o;
  float r=.10,d=max(max(top,side),max(low,chin));vec4 e=max(vec4(top,side,low,chin)+r,0.);return max(length(e)-r,d-r*.3*step(d,-r));}
@@ -174,6 +174,7 @@ void main(){
   if(uUnder>0.)uv+=vec2(sin(uv.y*22.+uTime*2.4),cos(uv.x*18.+uTime*2.))*.0028*uUnder;
   if(uRainL>0.){vec2 g=uv*vec2(asp,1.)*9.;g.y+=uTime*.35;vec2 id=floor(g);vec3 r=h23(id);vec2 q=fract(g)-.5-(r.xy-.5)*.6;float dr=smoothstep(.12*r.z,.0,length(q*vec2(1.,.8)));
     uv-=q*dr*.35*uRainL*step(.72,r.x);}
+  if(uHaze.w>.001){vec2 h=(uv-uHaze.xy)*vec2(asp,1.)/uHaze.z;float q=dot(h,h);if(q<1.){vec2 a=uv*vec2(asp,1.)/uHaze.z;float w1=texture2D(uNoise,a*.11+vec2(0.,uTime*.9)).r,w2=texture2D(uNoise,a*.19+vec2(.4,uTime*1.4)).g;uv+=vec2(w1-.5,w2-.5)*uHaze.z*.10*uHaze.w*(1.-q)*(1.-q);}}
   float r2=dot(c*vec2(asp*.7,1.),c*vec2(asp*.7,1.));
   vec3 col;
   #if BLUR>0
@@ -241,7 +242,7 @@ void main(){
     vec3 k=pow(max((col-.085)/.915,0.),vec3(1.52));float lk=max(l2,1e-3),lc=pow(max((lk-.045)/.955,0.),1.34);k=mix(k,mix(vec3(lk),col,.80)*(lc/lk),.75*(1.-smoothstep(.12,.55,lk)));k*=mix(vec3(1.),mix(vec3(.98,.94,1.17),vec3(1.01,1.,1.),smoothstep(.22,.72,l2)),1.-.55*smoothstep(.25,.75,st));k+=vec3(.010,.007,.024)*(1.-smoothstep(0.,.25,l2));col=mix(col,k,uCrush);}
   col+=(h21(gl_FragCoord.xy+fract(uTime*7.)*113.)-.5)*.018;
   gl_FragColor=vec4(col,1.);}`, {
-      ...u, tBloom: { value: null }, uPrevVP: { value: this.prevVP }, uTime: G.uTime, uNight: G.uNight, uSunCol: G.uSunCol, uSpeed: { value: 0 }, uDamage: { value: 0 },
+      ...u, tBloom: { value: null }, uPrevVP: { value: this.prevVP }, uTime: G.uTime, uNight: G.uNight, uSunCol: G.uSunCol, uSpeed: { value: 0 }, uHaze: { value: new THREE.Vector4() }, uDamage: { value: 0 },
       uAb: { value: 0 }, uFlashS: { value: 0 }, tEye: { value: null }, uBlur: { value: 1 }, uHelmet: { value: 0 }, uHoff: { value: new THREE.Vector2() }, uTintF: { value: new THREE.Vector4() }, uView: { value: 0 }, uNoise: G.uNoise, uUnder: { value: 0 }, uExposure: { value: 1 },
       uSunUv: { value: new THREE.Vector2() }, uSunVis: { value: 0 }, uFocus: { value: 6 }, uRainL: { value: 0 }, uRays: { value: 0 }, uTeal: G.uTeal, ...this.grade,
     }, { defines: { BLUR: 6 } });
@@ -336,7 +337,7 @@ void main(){
     // final
     const f = this.mFinal.uniforms, x = this.fx;
     u.uColor.value = this.rtC.texture; { const A = this.rtEye[this.eyeI], B = this.rtEye[this.eyeI ^= 1], e = this.mEye.uniforms; e.tOld.value = A.texture; e.uK.value = this.eyeK; this.eyeK = 1 - Math.exp(-(dt || .016) * 1.7); this._q(this.mEye, B); f.tEye.value = B.texture; }
-    f.tBloom.value = b[0].texture; f.uSpeed.value = x.speed; f.uDamage.value = x.damage; f.uAb.value = x.aberration;
+    f.tBloom.value = b[0].texture; f.uSpeed.value = x.speed; { const h = x.haze, C = this.camera, v = f.uHaze.value; v.w = 0; if (h && h.k > .02) { const p = this._hz || (this._hz = new THREE.Vector3()); p.copy(h.p); const d = p.distanceTo(C.position); p.project(C); if (p.z < 1 && d > 1.5) v.set(p.x * .5 + .5, p.y * .5 + .5, h.r / (d * Math.tan(C.fov * Math.PI / 360) * 2), h.k * Math.min(1, d / 4)); } } f.uDamage.value = x.damage; f.uAb.value = x.aberration;
     f.uFlashS.value = x.flash; f.uBlur.value = x.blurScale; f.uHelmet.value = x.helmet; f.uHoff.value.copy(x.helmOff); f.uTintF.value.set(x.tint.x, x.tint.y, x.tint.z, x.tintK); f.uView.value = x.view; f.uUnder.value = x.water; f.uFocus.value = x.focus;
     this._q(this.mFinal, null);
     this.prevVP.copy(this.vp);

@@ -297,7 +297,7 @@ export class SuitRig {
   _pl(n) { const c = this.PL || (this.PL = {}); if (c[n]) return c[n]; const J = this.PJ, r = REST[n]; return c[n] = J[n] ? { o: V(...J[n]).sub(J[r.p] ? V(...J[r.p]) : V()), s: 1 } : r; }
   /** 0 = pilot only, 1 = fully armoured. `spread` = how far away the plates start. */
   setAssembly(t, spread = 5) {
-    this.asm = t; const done = t >= 1, w = this.M || this.pilot ? smooth(0, .4, t) : 0; this.bmat?.userData.u.uHd.value.set(0, this.design.face?.[0] || 0, this.design.face?.[1] || 0).multiplyScalar(w); for (const m of this.under) m.visible = !done; let locked = 0;
+    this.asm = t; const done = t >= 1, w = Math.max(this.fit || 0, this.M || this.pilot ? smooth(0, .4, t) : 0); this.bmat?.userData.u.uHd.value.set(0, this.design.face?.[0] || 0, this.design.face?.[1] || 0).multiplyScalar(w); for (const m of this.under) m.visible = !done; let locked = 0;
     for (const n in REST) { const g = this.j[n], l = this.layout[n], r = this.pilot ? this._pl(n) : REST[n]; if (n.startsWith('pod')) { g.position.x = l.o.x; g.position.z = l.o.z; continue; } g.position.lerpVectors(r.o, l.o, w); g.scale.setScalar(lerp(r.s, l.s, w)); }
     if (this.bmat) { const b = this.bmat.userData.u; b.uMaskZ.value = -9; b.uThin.value = t > 0 && t < 1 ? .016 * smooth(0, .08, t) : 0; }
     if (this.bmat) this.bmat.userData.u.uMaskY.value = done ? -9 : this.M ? this.M.cover(t) * .93 : -9; if (this.old && !done) this.bmat && (this.bmat.userData.u.uMaskY.value = Math.max(this.bmat.userData.u.uMaskY.value, this.PJ.kneeL[1] - .10));

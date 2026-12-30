@@ -24,7 +24,7 @@ export class Wingman {
     const d = this._pick(); if (this.rig && this.rig.design === d) return; const g = this.g; if (this.rig) { g.pipe.scene.remove(this.root); this.rig.dispose(); }
     this.rig = new SuitRig(d, { physical: g.pipe.q.physical, cols: LIVERY[d.id] || d.cols }); this.root = this.rig.root; this.root.rotation.order = 'YXZ'; this.rig.setAssembly(1); if (this.rig.pilot) { this.root.remove(this.rig.pilot); this.rig.under.length = 0; } this.anim = new Animator(this.rig); this.anim.stepCb = f => { if (this.mode === 'ground' && this.root.visible) this.g.sound.play('step', this.pos, .5 + f * .4); };
     const A = this.rig.anchors, gl = { value: this.rig.glow }, tl = { value: this.rig.tail }, F = (j, p, r, q = [0, 0, 0]) => new Flame(this.rig.j[j], p, r, q, gl, tl); this.flames = [1, -1].map(m => F(m > 0 ? 'ankleL' : 'ankleR', [A.boots[0][0] * m, A.boots[0][1], A.boots[0][2]], .036)).concat([1, -1].map(m => F('chest', [A.back[0] * m, A.back[1], A.back[2]], A.back[3], [A.backRot[0], 0, A.backRot[2] * m])));
-    if (!this.tr) this.tr = [0, 1].map(() => g.fx.trail({ n: 26, width: .10, color: [.35, .9, 2.0], life: .28 })); g.pipe.scene.add(this.root);
+    if (!this.tr) this.tr = [0, 1].map(() => g.fx.trail({ n: 34, width: .12, life: .40 })); g.pipe.scene.add(this.root);
   }
   talk(k, gap = 14, force) { if (!force && this.g.time - this.said < gap) return; this.said = this.g.time; this.g.sound.say(pick(SAY[k]), false, this.name); }
   /** Drop in from behind the pilot. */
@@ -84,7 +84,7 @@ export class Wingman {
     if (dC < 420) this.anim.update(dt, { base: { idle: gr ? 1 : 0, hover: gr ? 0 : 1 - this.flyW, fly: gr ? 0 : this.flyW * (1 - b), boost: gr ? 0 : b }, run: gr ? smooth(.4, 2, S) : 0, speed: S, bank: this.bank * this.flyW, trail: this.trail, fly: this.flyW, aimL: this.aim > .3 && this.burst > 0 ? 1 : this.aim * .6, aimR: this.aim > .3 ? 1 : 0, aimDir: this.aimAt ? dirTo(this.pos, this.aimAt) : this.dir, thrust: this.thrust, brake: 0, grounded: gr, look, rate: 10 });
     this.root.updateWorldMatrix(true, true); if (gr) this.root.position.y += clamp(plant(rig, this.pos.y - FEET + .006, this.landT > 0) + (this.anim.bob || 0) * .6, -.6, .5);
     this.thrust = damp(this.thrust, gr ? 0 : fast ? .6 + b * .5 : .45, 7, dt); const T = this.thrust; this.flames.forEach((f, i) => f.set(i < 2 ? T : fast ? T : T * .5, .08 + T * (.4 + b * 1.4))); rig.setOpen(0, 0, gr ? 0 : .12 + Math.abs(this.bank) * .3); rig.setEnv(P.rig.env); rig.showPods?.(0); const mu = rig.mat.userData.u; mu.uGlowI.value = 1 + T * .2; if (mu.uJet) mu.uJet.value.w = T * 1.6 * this.flyW;
-    const tk = this.flyW * smooth(70, 260, S) * .5; ['ankleL', 'ankleR'].forEach((k, i) => this.tr[i].push(rig.j[k].localToWorld(V(0, -.1, 0)), this.root.visible ? tk : 0, dt));
+    const tk = this.flyW * smooth(70, 260, S) * .5; ['ankleL', 'ankleR'].forEach((k, i) => { this.tr[i].tint(rig.glow, rig.tail); this.tr[i].push(rig.j[k].localToWorld(V(0, -.1, 0)), this.root.visible ? tk : 0, dt); });
   }
 }
 function dirTo(a, b) { return V().copy(b).sub(a).normalize(); }

@@ -33,7 +33,8 @@ export class Hud {
     const inp = g.input; this.lag[0] = damp(this.lag[0], clamp((inp.fx || 0) * -.35, -18, 18), 9, dt); this.lag[1] = damp(this.lag[1], clamp((inp.fy || 0) * -.35, -14, 14), 9, dt); const cx = cx0 + this.lag[0], cy = cy0 + this.lag[1], hel = P.fp.on; const S = P.speed; this.spd = damp(this.spd, S, 12, dt);
     if (P.suit || B < 1) {
       this._targets(dt, st(.45, .7)); this._reticle(cx0, cy0, dt, st(.35, .6)); this._gauges(cx, cy, st, dt); this._compass(cx, (hel ? 34 * u + h * .055 : 34 * u) + this.lag[1], st(.55, .75)); if (hel) this._ladder(cx, cy, st(.6, .9)); if (B < 1) this._boot(cx, cy, B);
-    } else { this.text('ARMOUR OFFLINE', cx0, h - 92 * u, 20, .9, 'a', 'center', 700); this.text('Press V to summon', cx0, h - 66 * u, 17, .9, 'w', 'center', 500); }
+    } else if (!P.asm) { const G1 = g.gantry?.near(P.pos); this.text('ARMOUR OFFLINE', cx0, h - 92 * u, 20, .9, 'a', 'center', 700); this.text(G1 ? 'Press V and the arms will suit you up' : 'Press V and the armour comes to you', cx0, h - 66 * u, 17, .9, 'w', 'center', 500); }
+    if (P.suit && !P.asm && !P.swap && P.mode === 'ground' && P.speed < 1 && B >= 1 && g.gantry?.near(P.pos)) this.text('V  take the armour off      J  next suit', cx0, h - 132 * u, 16, .85, 'w', 'center', 600);
     const F1 = P.fp.on, ix = F1 ? w * .045 : 0, iy = F1 ? h * .075 : 0; this.pad = [ix, F1 ? h * .055 : 0];
     this.wrap(118 * u + ix, h, .10, () => this._radar(118 * u + ix + this.lag[0], h - 122 * u - iy + this.lag[1], 82 * u, st(.5, .75))); this.wrap(w - ix, 0, .10, () => this._mission(st(.6, .85))); this._alerts(dt, cx0, cy0); this.wrap(w - ix, 0, -.06, () => this._feed(dt)); g.jarvis?.draw(this);
   }
