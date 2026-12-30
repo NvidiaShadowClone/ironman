@@ -22,11 +22,11 @@ float fR,fM;vec3 fE;vec3 fTilt;`)
 { float dist=length(cameraPosition-vW);vec3 col=vCol;fR=.85;fM=0.;fE=vec3(0.);fTilt=vec3(0.);
   float kind=floor(vS.x+.5),seed=vS.y,lit=vS.z;
   vec4 nz=texture2D(uNoise,vec2(vL.x+vL.z,vL.y)*.021+seed);
-  if(kind>8.5){ // plain structure: x=9 painted metal, 10 emissive trim, 11 dark plant, 12 beacon
+  if(kind>8.5&&!(vON.y>.5&&min(vSc.x,vSc.z)>7.)){ // plain structure: x=9 painted metal, 10 emissive trim, 11 dark plant, 12 beacon
     col*=.75+.5*nz.r;fR=.55;fM=kind<9.5?.55:.1;
     if(kind>9.5&&kind<10.5){fE=vCol*(.35+3.6*uNight);col*=.2;}
     if(kind>11.5){fE=vCol*7.*(uNight*.8+.2)*step(.5,fract(uTime*.5+seed));}
-  } else if(abs(vON.y)>.5){ // roofs
+  } else if(abs(vON.y)>.5||kind>8.5){ // roofs
     vec2 e=vSc.xz*.5-abs(vL.xz);float rim=1.-smoothstep(.5,.7,min(e.x,e.y));
     vec4 g=texture2D(uNoise,vW.xz*.07);
     col=mix(mix(vec3(.10),vec3(.20),g.r)*(.8+.4*g.b),vCol*.8,rim);fR=mix(.9,.35,uWet*smoothstep(.5,.6,g.g));

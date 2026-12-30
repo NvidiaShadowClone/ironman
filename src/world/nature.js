@@ -86,9 +86,9 @@ export class Nature {
     const mat = fxMat({
       vertexShader: 'varying vec2 vUv;varying vec3 vW;void main(){vUv=uv;vW=(modelMatrix*vec4(position,1.)).xyz;gl_Position=projectionMatrix*viewMatrix*vec4(vW,1.);}',
       fragmentShader: `uniform sampler2D uNoise;uniform float uTime,uNight;uniform vec3 uKeyCol,uZenith,uHorizon;varying vec2 vUv;varying vec3 vW;
-void main(){float y=vUv.y;float sp=uTime*.55;float a=texture2D(uNoise,vec2(vUv.x*.7,y*1.1+sp)).b,b=texture2D(uNoise,vec2(vUv.x*1.9+.3,y*2.6+sp*1.6)).r;
-float n=a*.6+b*.5;float e=smoothstep(0.,.16+.1*a,vUv.x)*smoothstep(1.,.84-.1*b,vUv.x);vec3 L=uKeyCol*.32+uZenith*.6+uHorizon*.35;
-vec3 c=mix(vec3(.25,.42,.48),vec3(.95,.98,1.),smoothstep(.35,.7,n))*L;gl_FragColor=vec4(c,e*(.55+.45*smoothstep(.3,.6,n)));}`, side: THREE.DoubleSide,
+void main(){float y=vUv.y;float wob=texture2D(uNoise,vec2(vUv.x*.6,y*.12+uTime*.05)).g-.5;float x=vUv.x+wob*.10;float a=texture2D(uNoise,vec2(x*1.6,y*.13+uTime*.085)).b,b=texture2D(uNoise,vec2(x*3.7+.3,y*.24+uTime*.15)).r;float cl=texture2D(uNoise,vec2(x*.45,y*.42+uTime*.24)).g;
+float n=a*.6+b*.5;float ed=min(vUv.x,1.-vUv.x);float e=smoothstep(.02,.24,ed+(b-.5)*.34+(cl-.5)*.2);n=n*.8+(cl-.5)*.55+.08;vec3 L=uKeyCol*.32+uZenith*.6+uHorizon*.35;
+vec3 c=mix(vec3(.25,.42,.48),vec3(.95,.98,1.),smoothstep(.28,.66,n))*L*.82;gl_FragColor=vec4(c,e*(.30+.68*smoothstep(.26,.56,n)));}`, side: THREE.DoubleSide,
     });
     for (const [ang, w] of [[-1.57, 78], [-2.05, 34], [-1.05, 44]]) {
       const dx = Math.cos(ang), dz = Math.sin(ang), pos = [], uv = [], idx = [], N = 34; let dist = 0, py = null;

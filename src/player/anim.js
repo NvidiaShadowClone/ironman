@@ -15,6 +15,7 @@ const POSES = {
   fall: { shoulderL: [-.4, 0, 1.45], elbowL: [-.6, 0, 0], hipL: [-.6, 0, .3], kneeL: [.9, 0, 0], hipR: [.2, 0, -.25], kneeR: [.6, 0, 0], ankleL: [.3, 0, 0], spine: [-.1, 0, 0], neck: [.2, 0, 0], fingAL: [0, 0, -.2], fingBL: [0, 0, -.3] },
   cannon: { shoulderL: [.62, 0, .72], elbowL: [-.62, 0, 0], wristL: [0, 0, .2], fingAL: [0, 0, -1.4], fingBL: [0, 0, -1.6], spine: [-.10, 0, 0], chest: [-.26, 0, 0] },
   rush: { shoulderR: [-3.0, 0, -.12], elbowR: [-.05, 0, 0], fingAR: [0, 0, 1.4], fingBR: [0, 0, 1.6], shoulderL: [.25, 0, .15], elbowL: [-.9, 0, 0], fingAL: [0, 0, -1.4], fingBL: [0, 0, -1.6], chest: [-.05, .28, 0] },
+  carry: { shoulderL: [-.62, 0, .16], elbowL: [-1.02, 0, -.12], wristL: [0, 0, 1.2], fingAL: [0, 0, -.2], fingBL: [0, 0, -.3], chest: [-.10, 0, 0] },
   suitup: { shoulderL: [.05, 0, .62], elbowL: [-.10, 0, 0], wristL: [0, 0, 0], fingAL: [0, 0, .0], fingBL: [0, 0, -.1], hipL: [0, .05, .13], kneeL: [.03, 0, 0], ankleL: [0, 0, -.13], chest: [-.05, 0, 0], head: [-.05, 0, 0] },
 };
 const BODY = ['pelvis', 'spine', 'chest', 'neck', 'head', 'shoulderL', 'shoulderR', 'elbowL', 'elbowR', 'wristL', 'wristR', 'fingAL', 'fingAR', 'fingBL', 'fingBR', 'hipL', 'hipR', 'kneeL', 'kneeR', 'ankleL', 'ankleR'];
@@ -44,6 +45,7 @@ export class Animator {
     // banking: outer arm spreads, torso and legs trail the turn
     const bk = s.bank || 0; if (bk) { add('spine', 0, 0, bk * .10); add('chest', 0, bk * .14, bk * .08); add('hipL', 0, 0, -bk * .12); add('hipR', 0, 0, -bk * .12); add('shoulderL', 0, 0, Math.max(0, bk) * .42); add('shoulderR', 0, 0, Math.min(0, bk) * .42); add('kneeL', Math.max(0, bk) * .25, 0, 0); add('kneeR', Math.max(0, -bk) * .25, 0, 0); }
     if (s.cannon) for (const n of BODY) { const p = get(POSES.cannon, n); if (p) mix(n, p, s.cannon * (n.startsWith('hip') || n.startsWith('knee') ? 0 : 1)); }
+    if (s.carry) for (const n of BODY) { const p = POSES.carry[n] || (n !== 'chest' && !/^(hip|knee|ankle|spine|pelvis|neck|head)/.test(n) && get(POSES.carry, n)); if (p) mix(n, p, s.carry); }
     if (s.rush) for (const n of BODY) { const p = get(POSES.rush, n); if (p) mix(n, p, s.rush); }
     if (s.look) { add('head', clamp(-s.look[1], -.7, .7) * .6, clamp(s.look[0], -1.1, 1.1) * .6, 0); add('neck', clamp(-s.look[1], -.6, .6) * .3, clamp(s.look[0], -1, 1) * .3, 0); }
     if (this.punch > 0) { this.punch = Math.max(0, this.punch - dt * 3.6); const k = 1 - this.punch, st = smooth(.08, .30, k) * (1 - smooth(.5, 1, k)), pre = smooth(0, .08, k) * (1 - smooth(.08, .3, k)), m = this.pSide, S = m > 0 ? 'R' : 'L', O = m > 0 ? 'L' : 'R'; mix('shoulder' + S, [lerp(.7, -1.62, st), 0, m * .12], Math.max(st, pre)); mix('elbow' + S, [lerp(-2.1, -.04, st), 0, 0], Math.max(st, pre)); mix('fingA' + S, [0, 0, m * 1.4], 1); mix('fingB' + S, [0, 0, m * 1.6], 1); mix('shoulder' + O, [-.35, 0, -m * -.3], st); mix('elbow' + O, [-1.7, 0, 0], st); add('chest', .10 * st, m * .62 * st - m * .4 * pre, 0); add('pelvis', 0, m * .2 * st, 0); }

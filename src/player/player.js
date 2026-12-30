@@ -134,6 +134,11 @@ export class Player {
 
   /** Sub-stepped motion and collision for airborne modes. */
   _move(dt) {
+    const px = this.pos.x, py = this.pos.y, pz = this.pos.z, want = this.vel.length() * dt; this._step(dt);
+    // wedged inside overlapping structures: climb out through the roof
+    if (want > .3 && Math.hypot(this.pos.x - px, this.pos.y - py, this.pos.z - pz) < want * .04) { if ((this.wedge = (this.wedge || 0) + dt) > .35) { this.wedge = 0; const top = this.col.ground(this.pos.x, this.pos.z); if (top > this.pos.y - 1.2) this.pos.y = top + FEET + .3; this.vel.multiplyScalar(.2); if (this.mode === 'fly') this.mode = 'hover'; } } else this.wedge = 0;
+  }
+  _step(dt) {
     const n = Math.min(12, Math.max(1, Math.ceil(this.vel.length() * dt / 1.6))), h = dt / n, rad = this.flyW > .5 ? .62 : .5;
     for (let i = 0; i < n; i++) {
       const p = this.pos; p.addScaledVector(this.vel, h); const nn = V(); let hit = this.col.sphere(p, rad, nn), feetY = p.y - FEET, g = height(p.x, p.z); const w = waterAt(p.x, p.z), upright = this.mode !== 'fly';
@@ -176,7 +181,7 @@ export class Player {
     // pose layers
     const boostW = this.boosting ? smooth(110, 260, S) : 0, land = this.landK; const base = { idle: gr ? 1 - land : 0, land: gr ? land : 0, hover: hov ? 1 : mode === 'air' && this.suit ? .55 : 0, idle2: 0, fly: fly ? (1 - boostW) * (1 - this.brake) : 0, boost: fly ? boostW * (1 - this.brake) : 0, brake: fly ? this.brake : hov ? clamp(-loc.z * .02) : 0, slam: mode === 'slam' ? 1 : 0, fall: mode === 'air' ? (this.suit ? .45 : 1) : 0 }; delete base.idle2; if (this.posing) { for (const k in base) base[k] = 0; base[this.posing] = 1; }
     const a = this.aimDir(), look = [wrapPi(this.yaw - this.bodyYaw), fly ? 0 : this.pitch]; if (this.lookLock) look[0] = look[1] = 0;
-    this.anim.update(dt, { base, run: gr ? smooth(.4, 2, mv) * (1 - land) : 0, speed: gr ? mv : S, bank: this.bank, aimL: this.suit && cb ? cb.armL : 0, aimR: this.suit && cb ? cb.armR : 0, aimDir: cb?.aimPoint ? V().copy(cb.aimPoint).sub(this.pos).addScaledVector(UP, -.4).normalize() : a, cannon: cb ? cb.cannonPose : 0, rush: this.rush ? 1 : 0, pod: cb ? cb.pod : 0, thrust: this.thrust, brake: this.brake, pitchRate: this.pitchRate, look, shiver: this.boosting ? .012 + boostW * .010 : 0, rate: land > .5 || mode === 'slam' ? 20 : 10 });
+    this.anim.update(dt, { base, run: gr ? smooth(.4, 2, mv) * (1 - land) : 0, speed: gr ? mv : S, bank: this.bank, aimL: this.suit && cb ? cb.armL : 0, aimR: this.suit && cb ? cb.armR : 0, aimDir: cb?.aimPoint ? V().copy(cb.aimPoint).sub(this.pos).addScaledVector(UP, -.4).normalize() : a, cannon: cb ? cb.cannonPose : 0, rush: this.rush ? 1 : 0, carry: this.carryK = damp(this.carryK || 0, this.g.missions?.civs?.some(c => c.st === 'held') ? 1 : 0, 8, dt), pod: cb ? cb.pod : 0, thrust: this.thrust, brake: this.brake, pitchRate: this.pitchRate, look, shiver: this.boosting ? .012 + boostW * .010 : 0, rate: land > .5 || mode === 'slam' ? 20 : 10 });
     if (land > .3) { this.root.position.y += (this.anim.bob || 0); }
     this.root.updateWorldMatrix(true, true);
     // --- thrusters
