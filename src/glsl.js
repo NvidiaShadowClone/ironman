@@ -22,6 +22,8 @@ export const G = {
   uMist: { value: 0 },        // valley mist: density at river level, thinning quickly with height
   uTeal: { value: 0 },        // jungle haze tint
   uNoise: { value: null },    // tiling RGBA noise
+  uCSh: { value: null },      // cloud shadow map seen from above
+  uCShO: { value: new THREE.Vector4(0, 0, 1 / 9000, 0) },   // centre, 1/size, strength
 };
 
 export const NOISE_FN = /* glsl */`
@@ -52,7 +54,7 @@ vec3 applyFog(vec3 col,vec3 cam,vec3 wp){
   vec3 v=wp-cam;float dist=length(v);vec3 d=v/max(dist,1e-3);
   float f=fogAmount(cam,d,dist);
   vec3 s=normalize(vec3(d.x,max(d.y,.015),d.z));
-  vec3 hz=skyColor(s);if(uTeal>0.)hz=mix(hz,(dot(hz,vec3(.3,.5,.2))*.75+dot(uKeyCol,vec3(.3,.5,.2))*.055)*vec3(.46,1.04,1.30),uTeal*(1.-.55*pow(max(dot(d,uSunDir),0.),6.)));
+  vec3 hz=skyColor(s);if(uTeal>0.)hz=mix(hz,(dot(hz,vec3(.3,.5,.2))*.75+dot(uKeyCol,vec3(.3,.5,.2))*.055)*vec3(.78,.90,1.62),uTeal*(1.-.55*pow(max(dot(d,uSunDir),0.),6.)));
   return mix(col,hz,f);
 }
 `;
@@ -60,7 +62,29 @@ vec3 applyFog(vec3 col,vec3 cam,vec3 wp){
 // Swap three's built-in fog for the shared atmospheric model.
 THREE.ShaderChunk.fog_pars_vertex = '#ifdef USE_FOG\nvarying vec3 vFogV;\n#endif';
 THREE.ShaderChunk.fog_vertex = '#ifdef USE_FOG\nvFogV=mvPosition.xyz;\n#endif';
-THREE.ShaderChunk.fog_pars_fragment = `#ifdef USE_FOG\nvarying vec3 vFogV;\n${SKY_FN}\n#endif`;
+THREE.ShaderChunk.fog_pars_fragment = `#ifdef USE_FOG\nvarying vec3 vFogV;\n${SKY_FN}
+uniform sampler2D uCSh;uniform vec4 uCShO;
+float cloudShade(){if(uCShO.w<.01)return 1.;vec3 w=cameraPosition+vFogV*mat3(viewMatrix);vec2 p=(w.xz+uKeyDir.xz*max(1150.-w.y,0.)/max(uKeyDir.y,.12)-uCShO.xy)*uCShO.z;float e=max(abs(p.x),abs(p.y));return mix(1.,texture2D(uCSh,p+.5).r,uCShO.w*(1.-smoothstep(.36,.49,e))*(1.-smoothstep(900.,1300.,w.y)));}
+#endif`;
+// Sun light with two shadow cascades: a sharp one round the player inside a wide, rarely redrawn one. Clouds dim it from above.
+{ const c = THREE.ShaderChunk.lights_fragment_begin, a = c.indexOf('#if ( NUM_DIR_LIGHTS > 0 ) && defined( RE_Direct )'), b = c.indexOf('#if ( NUM_RECT_AREA_LIGHTS > 0 )');
+  THREE.ShaderChunk.lights_fragment_begin = c.slice(0, a) + `#if ( NUM_DIR_LIGHTS > 0 ) && defined( RE_Direct )
+{ getDirectionalLightInfo(directionalLights[0],directLight);
+ #if defined( USE_SHADOWMAP ) && NUM_DIR_LIGHT_SHADOWS > 0
+ if(receiveShadow){ vec2 q=abs(vDirectionalShadowCoord[0].xy-.5)*2.;float far=1.,near=1.,w=0.;
+  #if NUM_DIR_LIGHT_SHADOWS > 1
+  vec2 e=abs(vDirectionalShadowCoord[1].xy-.5)*2.;w=1.-smoothstep(.80,.97,max(e.x,e.y));
+  if(w>0.)near=getShadow(directionalShadowMap[1],directionalLightShadows[1].shadowMapSize,1.,directionalLightShadows[1].shadowBias,1.,vDirectionalShadowCoord[1]);
+  #endif
+  if(w<1.)far=mix(getShadow(directionalShadowMap[0],directionalLightShadows[0].shadowMapSize,1.,directionalLightShadows[0].shadowBias,1.,vDirectionalShadowCoord[0]),1.,smoothstep(.86,.99,max(q.x,q.y)));
+  directLight.color*=mix(far,near,w); }
+ #endif
+ #ifdef USE_FOG
+ directLight.color*=cloudShade();
+ #endif
+ RE_Direct(directLight,geometryPosition,geometryNormal,geometryViewDir,geometryClearcoatNormal,material,reflectedLight); }
+#endif
+` + c.slice(b); }
 THREE.ShaderChunk.fog_fragment = `#ifdef USE_FOG
 { vec3 wv=vFogV*mat3(viewMatrix); gl_FragColor.rgb=applyFog(gl_FragColor.rgb,cameraPosition,cameraPosition+wv); }
 #endif`;

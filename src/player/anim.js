@@ -1,6 +1,7 @@
 // Procedural animation: layered joint poses with damped blending. Left-side values are mirrored for the right side.
 import * as THREE from 'three';
 import { V, clamp, damp, lerp, smooth, TAU } from '../util.js';
+import { clear } from './clear.js';
 import { CLIPS, FIDGETS, CHAIN, sample } from './clips.js';
 
 const E = new THREE.Euler(0, 0, 0, 'YXZ'), Q = new THREE.Quaternion(), Q2 = new THREE.Quaternion(), D = V(0, -1, 0);
@@ -8,8 +9,8 @@ const E = new THREE.Euler(0, 0, 0, 'YXZ'), Q = new THREE.Quaternion(), Q2 = new 
 const POSES = {
   idle: { shoulderL: [.06, 0, .17], elbowL: [-.28, 0, 0], wristL: [0, 0, 0], fingAL: [0, 0, -.35], fingBL: [0, 0, -.5], hipL: [-.02, .10, .07], kneeL: [.06, 0, 0], ankleL: [-.03, 0, -.06], spine: [.02, 0, 0], chest: [-.03, 0, 0] },
   hover: { shoulderL: [.16, 0, .60], elbowL: [-.52, 0, .10], wristL: [.05, 0, .95], fingAL: [0, 0, .10], fingBL: [0, 0, -.12], shoulderR: [.02, 0, -.52], elbowR: [-.66, 0, -.10], wristR: [.05, 0, -.95], hipL: [-.62, .08, .10], kneeL: [1.05, 0, 0], ankleL: [.40, 0, 0], hipR: [.10, -.06, -.08], kneeR: [.24, 0, 0], ankleR: [.56, 0, 0], spine: [.04, 0, 0], chest: [-.08, 0, 0], neck: [.05, 0, 0] },
-  fly: { shoulderL: [.24, 0, .34], elbowL: [-.16, 0, .05], wristL: [0, 0, .30], fingAL: [0, 0, -.1], fingBL: [0, 0, -.2], hipL: [.03, 0, .035], kneeL: [.10, 0, 0], ankleL: [.60, 0, 0], hipR: [.09, 0, -.035], kneeR: [.16, 0, 0], ankleR: [.60, 0, 0], spine: [-.05, 0, 0], chest: [-.12, 0, 0], neck: [-.42, 0, 0], head: [-.52, 0, 0] },
-  boost: { shoulderL: [.10, 0, .10], elbowL: [-.04, 0, .02], wristL: [0, 0, .10], fingAL: [0, 0, -1.2], fingBL: [0, 0, -1.4], hipL: [.02, 0, .012], kneeL: [.03, 0, 0], ankleL: [.66, 0, 0], spine: [-.02, 0, 0], chest: [-.06, 0, 0], neck: [-.44, 0, 0], head: [-.60, 0, 0] },
+  fly: { shoulderL: [.20, 0, .56], elbowL: [-.52, 0, .05], wristL: [0, 0, .30], fingAL: [0, 0, -.5], fingBL: [0, 0, -.6], hipL: [.16, 0, .13], kneeL: [.34, 0, 0], ankleL: [.55, 0, 0], hipR: [-.10, 0, -.11], kneeR: [.16, 0, 0], ankleR: [.50, 0, 0], spine: [-.03, 0, 0], chest: [-.10, 0, 0], neck: [-.30, 0, 0], head: [-.36, 0, 0] },
+  boost: { shoulderL: [.34, 0, .26], elbowL: [-.20, 0, .02], wristL: [0, 0, .10], fingAL: [0, 0, -1.2], fingBL: [0, 0, -1.4], hipL: [.10, 0, .07], kneeL: [.20, 0, 0], ankleL: [.62, 0, 0], hipR: [-.03, 0, -.06], kneeR: [.08, 0, 0], ankleR: [.62, 0, 0], spine: [-.02, 0, 0], chest: [-.06, 0, 0], neck: [-.40, 0, 0], head: [-.50, 0, 0] },
   brake: { shoulderL: [-.95, 0, .62], elbowL: [-.45, 0, 0], wristL: [-1.05, 0, .2], fingAL: [0, 0, .2], fingBL: [0, 0, 0], hipL: [-.85, 0, .16], kneeL: [.75, 0, 0], ankleL: [-.12, 0, 0], hipR: [-.55, 0, -.16], kneeR: [.62, 0, 0], ankleR: [-.12, 0, 0], spine: [.20, 0, 0], chest: [.12, 0, 0], neck: [.10, 0, 0], head: [.05, 0, 0] },
   land: { shoulderL: [1.05, 0, .95], elbowL: [-.35, 0, 0], wristL: [0, 0, .3], shoulderR: [-1.02, 0, -.02], elbowR: [-.10, 0, 0], wristR: [0, 0, 0], fingAL: [0, 0, -.2], fingBL: [0, 0, -.3], fingAR: [0, 0, 1.4], fingBR: [0, 0, 1.6], hipL: [-1.72, .30, .22], kneeL: [1.62, 0, 0], ankleL: [-.36, 0, 0], hipR: [-.62, -.25, -.2], kneeR: [1.95, 0, 0], ankleR: [-.55, 0, 0], spine: [.42, 0, 0], chest: [.30, .12, 0], neck: [-.34, 0, 0], head: [-.40, 0, 0] },
   slam: { shoulderL: [.30, 0, 1.0], elbowL: [-.3, 0, 0], wristL: [0, 0, .4], shoulderR: [-2.35, 0, -.25], elbowR: [-.75, 0, 0], fingAR: [0, 0, 1.4], fingBR: [0, 0, 1.6], hipL: [-1.0, 0, .1], kneeL: [1.35, 0, 0], ankleL: [.2, 0, 0], hipR: [-.2, 0, -.08], kneeR: [.7, 0, 0], ankleR: [.4, 0, 0], spine: [.15, 0, 0], chest: [.12, -.3, 0], head: [-.1, 0, 0] },
@@ -53,6 +54,8 @@ export class Animator {
     if (b.hover) { const h = b.hover / tot; add('hipL', Math.sin(t * 1.3) * .05 * h, 0, 0); add('hipR', Math.sin(t * 1.1 + 1) * .05 * h, 0, 0); add('shoulderL', 0, 0, Math.sin(t * 1.9) * .05 * h); add('shoulderR', 0, 0, -Math.sin(t * 1.7 + 2) * .05 * h); }
     // banking: outer arm spreads, torso and legs trail the turn
     const bk = s.bank || 0; if (bk) { add('spine', 0, 0, bk * .10); add('chest', 0, bk * .14, bk * .08); add('hipL', 0, 0, -bk * .12); add('hipR', 0, 0, -bk * .12); add('shoulderL', 0, 0, Math.max(0, bk) * .42); add('shoulderR', 0, 0, Math.min(0, bk) * .42); add('kneeL', Math.max(0, bk) * .25, 0, 0); add('kneeR', Math.max(0, -bk) * .25, 0, 0); }
+    // limbs are heavy: they trail whatever the torso does and catch up late
+    if (s.trail) { const T = s.trail, x = clamp(T.x, -1, 1), z = clamp(T.z, -1, 1), w = s.fly || 0; if (w > .02) { const fl = Math.sin(t * 7.3) * .02 * w, f2 = Math.cos(t * 5.9) * .02 * w; for (const S of ['L', 'R']) { const m = S === 'L' ? 1 : -1; add('hip' + S, z * .42 * w + (S === 'L' ? fl : f2), 0, -x * (.40 + .16 * m * Math.sign(x)) * w); add('knee' + S, (Math.abs(x) * .42 * (m * x < 0 ? 1 : .3) + Math.max(0, z) * .35) * w, 0, 0); add('shoulder' + S, z * .30 * w + fl, 0, (-x * .30 + m * Math.abs(x) * .22) * w); add('elbow' + S, -Math.abs(z) * .3 * w, 0, 0); } add('spine', z * .10 * w, 0, -x * .16 * w); add('chest', 0, x * .10 * w, 0); } }
     if (s.cannon) for (const n of BODY) { const p = get(POSES.cannon, n); if (p) mix(n, p, s.cannon * (n.startsWith('hip') || n.startsWith('knee') ? 0 : 1)); }
     if (s.carry) for (const n of BODY) { const p = POSES.carry[n] || (n !== 'chest' && !/^(hip|knee|ankle|spine|pelvis|neck|head)/.test(n) && get(POSES.carry, n)); if (p) mix(n, p, s.carry); }
     if (s.rush) for (const n of BODY) { const p = get(POSES.rush, n); if (p) mix(n, p, s.rush); }
@@ -80,6 +83,7 @@ export class Animator {
         Q.setFromEuler(E.set(0, m * Math.PI / 2, m * 1.25, 'YXZ')); j['wrist' + S].quaternion.slerp(Q, k); Q.setFromEuler(E.set(0, 0, m * .25, 'YXZ')); j['fingA' + S].quaternion.slerp(Q, k); j['fingB' + S].quaternion.slerp(Q, k);
       }
     }
+    if (!rig.noClear && rig.asm >= 1) clear(rig);
     // pauldrons follow half of the arm swing
     for (const S of ['L', 'R']) { Q.copy(j['shoulder' + S].quaternion); j['pauldron' + S].quaternion.identity().slerp(Q, .38); }
     // mechanical surfaces: ailerons, calf brakes, vanes, missile pods

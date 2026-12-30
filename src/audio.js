@@ -13,7 +13,10 @@ export class Sound {
     const rl = c.sampleRate * 1.9, rb = c.createBuffer(2, rl, c.sampleRate); for (let ch = 0; ch < 2; ch++) { const x = rb.getChannelData(ch); for (let i = 0; i < rl; i++) x[i] = (Math.random() * 2 - 1) * Math.pow(1 - i / rl, 3.2); } this.rev = c.createConvolver(); this.rev.buffer = rb; const rg = c.createGain(); rg.gain.value = .32; this.rev.connect(rg).connect(this.sfx);
     const loop = (buf, type, f, q = .7) => { const s = c.createBufferSource(); s.buffer = buf; s.loop = true; const fl = c.createBiquadFilter(); fl.type = type; fl.frequency.value = f; fl.Q.value = q; const g = c.createGain(); g.gain.value = 0; s.connect(fl).connect(g).connect(this.sfx); s.start(0, Math.random() * 2); return { s, f: fl, g }; };
     const osc = (type, f) => { const o = c.createOscillator(); o.type = type; o.frequency.value = f; const fl = c.createBiquadFilter(); fl.type = 'lowpass'; fl.frequency.value = 400; const g = c.createGain(); g.gain.value = 0; o.connect(fl).connect(g).connect(this.sfx); o.start(); return { o, f: fl, g }; };
-    this.L = { roar: loop(this.brown, 'lowpass', 300), hiss: loop(this.noise, 'bandpass', 1800, .6), sub: osc('sawtooth', 42), whine: osc('triangle', 380), wind: loop(this.noise, 'bandpass', 500, .5), windLo: loop(this.brown, 'lowpass', 180), amb: loop(this.brown, 'bandpass', 240, .4), sea: loop(this.noise, 'lowpass', 520), rain: loop(this.noise, 'highpass', 2600), shield: osc('sine', 174), beam: osc('sawtooth', 90), charge: osc('sawtooth', 120) };
+    // thruster rumble centred near 52 Hz, and a roar whose level flutters like burning gas
+    const flut = this.flut = c.createGain(); flut.gain.value = 1; flut.connect(this.sfx); { const s = c.createBufferSource(); s.buffer = this.noise; s.loop = true; s.playbackRate.value = .5; const f = c.createBiquadFilter(); f.type = 'lowpass'; f.frequency.value = 19; const g = this.flutK = c.createGain(); g.gain.value = 0; s.connect(f).connect(g).connect(flut.gain); s.start(); }
+    const burn = (buf, type, f, q) => { const l = loop(buf, type, f, q); l.g.disconnect(); l.g.connect(flut); return l; }; this.gt = 0;
+    this.L = { rumble: burn(this.brown, 'bandpass', 52, 2.2), burn: burn(this.noise, 'bandpass', 900, .35), air: loop(this.noise, 'highpass', 4200, .5), roar: loop(this.brown, 'lowpass', 300), hiss: loop(this.noise, 'bandpass', 1800, .6), sub: osc('sawtooth', 42), whine: osc('triangle', 380), wind: loop(this.noise, 'bandpass', 500, .5), windLo: loop(this.brown, 'lowpass', 180), amb: loop(this.brown, 'bandpass', 240, .4), sea: loop(this.noise, 'lowpass', 520), rain: loop(this.noise, 'highpass', 2600), shield: osc('sine', 174), beam: osc('sawtooth', 90), charge: osc('sawtooth', 120) };
     this.volumes(); this._music();
   }
   volumes() { if (!this.ctx) return; const s = this.s; this.master.gain.value = s.master; this.sfx.gain.value = s.sfx; this.mus.gain.value = s.music * .5; }
@@ -21,10 +24,12 @@ export class Sound {
   set(p, v, t = .08) { p.setTargetAtTime(v, this.ctx.currentTime, t); }
   /** continuous layers, called every frame */
   flight({ thrust = 0, speed = 0, boost = 0, alt = 0, city = 0, sea = 0, rain = 0, shield = 0, beam = 0, charge = 0, inside = 0 }) {
-    if (!this.ctx) return; const L = this.L, m = clamp(speed / 420), S = (a, b, t) => this.set(a, b, t);
+    if (!this.ctx) return; { const L = this.L, fl = smooth(12, 300, speed), out = 1 - inside; this.gt += 1 / 60; const g = this.gt, gust = .62 + .38 * Math.sin(g * 1.9 + Math.sin(g * .71) * 2.3) * Math.sin(g * .83 + 1.7);   // gusts every one to four seconds
+      this.set(L.rumble.g.gain, thrust * (1.5 + boost * .9) * lerp(.8, 1.1, gust)); this.set(L.burn.g.gain, thrust * (.030 + boost * .055) * gust); this.set(L.burn.f.frequency, 700 + fl * 500 + boost * 500, .2); this.set(L.air.g.gain, fl * fl * .055 * gust * out, .15); this.set(L.air.f.frequency, 3600 + 1800 * (1 - gust), .2); this.flutK.gain.value = 5 + boost * 5; this.gust = gust; }
+    const L = this.L, m = clamp(speed / 420), S = (a, b, t) => this.set(a, b, t);
     S(L.roar.g.gain, thrust * (.34 + boost * .5)); S(L.roar.f.frequency, 170 + thrust * 260 + boost * 620 + m * 260); S(L.hiss.g.gain, thrust * .035 + boost * .075); S(L.hiss.f.frequency, 1300 + m * 1900 + boost * 900);
     S(L.sub.g.gain, thrust * .07 + boost * .10); S(L.sub.o.frequency, 38 + m * 30 + boost * 14); S(L.sub.f.frequency, 160 + boost * 260); S(L.whine.g.gain, thrust * .010 + boost * .012); S(L.whine.o.frequency, 320 + m * 720 + thrust * 90, .15); S(L.whine.f.frequency, 2200);
-    const w = smooth(15, 380, speed); S(L.wind.g.gain, w * .22 * (1 - inside)); S(L.wind.f.frequency, 380 + w * 1500); S(L.windLo.g.gain, w * .5 + smooth(300, 1500, alt) * .16); S(L.amb.g.gain, city * .11); S(L.sea.g.gain, sea * .06); S(L.rain.g.gain, rain * .07);
+    const w = smooth(15, 380, speed); S(L.wind.g.gain, w * .24 * (.35 + .65 * (this.gust ?? 1)) * (1 - inside)); S(L.wind.f.frequency, 380 + w * 1500); S(L.windLo.g.gain, w * .5 + smooth(300, 1500, alt) * .16); S(L.amb.g.gain, city * .11); S(L.sea.g.gain, sea * .06); S(L.rain.g.gain, rain * .07);
     S(L.shield.g.gain, shield * .05); S(L.beam.g.gain, beam * .3, .03); S(L.beam.f.frequency, 1500 + rand(900)); S(L.charge.g.gain, charge ? .02 + charge * .09 : 0, .03); S(L.charge.o.frequency, 90 + charge * 620); S(L.charge.f.frequency, 500 + charge * 2400);
   }
   _out(p, rev = .3) { const c = this.ctx, g = c.createGain(); let v = 1, pan = 0, lp = 20000, delay = 0; if (p && this.cam) { const e = this.cam.matrixWorldInverse.elements, x = e[0] * p.x + e[4] * p.y + e[8] * p.z + e[12], z = e[2] * p.x + e[6] * p.y + e[10] * p.z + e[14], d = p.distanceTo(this.cam.position); v = 1 / (1 + d * .018); pan = clamp(x / (Math.abs(z) + Math.abs(x) + 1), -1, 1) * .8; lp = 20000 / (1 + d * .012); delay = Math.min(1.2, d / 600); }
@@ -33,7 +38,7 @@ export class Sound {
   _t(o, t, len, type, f0, f1, vol, at = .004) { const c = this.ctx, s = c.createOscillator(); s.type = type; s.frequency.setValueAtTime(f0, t); s.frequency.exponentialRampToValueAtTime(Math.max(10, f1), t + len); const g = c.createGain(); g.gain.setValueAtTime(.0001, t); g.gain.linearRampToValueAtTime(vol, t + at); g.gain.exponentialRampToValueAtTime(.0001, t + len); s.connect(g).connect(o); s.start(t); s.stop(t + len + .02); }
   play(name, p = null, k = 1) {
     if (!this.ctx || this.ctx.state !== 'running') return; const now = this.ctx.currentTime, gap = { explosion: .05, hit: .04, laser: .05, servo: .05, blast: .03 }[name] || 0; if (gap && now - (this.last[name] || 0) < gap) return; this.last[name] = now;
-    const { n, v, t } = this._out(p, ['explosion', 'boom', 'land', 'thunder', 'cannon'].includes(name) ? .7 : ['ui', 'tick', 'warn', 'lock', 'lockdone'].includes(name) ? 0 : .22); if (v < .012) return;
+    const { n, v, t } = this._out(p, ['explosion', 'burst', 'boom', 'land', 'thunder', 'cannon'].includes(name) ? .7 : ['ui', 'tick', 'warn', 'lock', 'lockdone'].includes(name) ? 0 : .22); if (v < .012) return;
     switch (name) {
       case 'blast': this._t(n, t, .17, 'sawtooth', 1500 + rand(250), 130, .17); this._t(n, t, .26, 'sine', 420, 60, .34); this._n(n, t, .14, 'bandpass', 3400, 700, .20); break;
       case 'charged': this._t(n, t, .5, 'sawtooth', 900, 50, .28); this._t(n, t, .7, 'sine', 240, 32, .6); this._n(n, t, .5, 'lowpass', 5200, 200, .4); break;
@@ -44,6 +49,8 @@ export class Sound {
       case 'boom': this._t(n, t, 1.3, 'sine', 82, 17, 1.25, .002); this._n(n, t, .1, 'lowpass', 6000, 500, 1); this._n(n, t + .07, 2.6, 'lowpass', 700, 40, 1.1, .5, this.brown); this._n(n, t + .13, .1, 'lowpass', 3500, 300, .6); break;
       case 'land': this._t(n, t, .7, 'sine', 105, 22, 1.1 * k, .002); this._n(n, t, .5, 'lowpass', 2200, 90, .8 * k, .5, this.brown); this._n(n, t, .3, 'bandpass', 900, 200, .35 * k); this._t(n, t, .5, 'triangle', 310, 180, .10 * k); break;
       case 'ignite': this._n(n, t, .55, 'lowpass', 300, 3200, .5); this._t(n, t, .4, 'sine', 60, 150, .5); break;
+      // fast crack, bright wash closing over a second and more, and a thump underneath
+      case 'burst': this._n(n, t, .10, 'highpass', 3200, 1800, .55 * k); this._n(n, t, 1.5, 'lowpass', 11000, 420, .62 * k, .3); this._n(n, t, 2.1, 'bandpass', 1700, 420, .34 * k, .5); this._n(n, t, .9, 'lowpass', 340, 60, 1.5 * k, .6, this.brown); this._t(n, t, .5, 'sine', 92, 34, 1.0 * k, .003); this._t(n, t, .22, 'sawtooth', 240, 60, .16 * k); break;
       case 'step': this._n(n, t, .08, 'lowpass', 900, 160, .38, .6, this.brown); this._t(n, t, .06, 'triangle', 420 + rand(90), 160, .05); this._t(n, t + .03, .09, 'sine', 1300 + rand(300), 800, .010); break;
       case 'servo': { const f = 500 + rand(500); this._t(n, t, .13, 'triangle', f, f * rand(1.3, 1.9), .03 * k, .03); this._n(n, t, .09, 'bandpass', 2600, 3600, .02 * k, 4); break; }
       case 'clank': this._n(n, t, .09, 'bandpass', 2300 + rand(900), 900, .3 * k, 2); this._t(n, t, .28, 'triangle', 640 + rand(420), 510, .07 * k); this._t(n, t, .1, 'sine', 150, 60, .3 * k); break;
@@ -76,8 +83,8 @@ export class Sound {
   _mn(t, d, v, hp = 1800) { const c = this.ctx, s = c.createBufferSource(); s.buffer = this.noise; const f = c.createBiquadFilter(); f.type = 'highpass'; f.frequency.value = hp; const g = c.createGain(); g.gain.setValueAtTime(v, t); g.gain.exponentialRampToValueAtTime(.0001, t + d); s.connect(f).connect(g).connect(this.mus); s.start(t, rand(2)); s.stop(t + d + .02); }
   music(h, dt) { this.heat = lerp(this.heat || 0, h, 1 - Math.exp(-dt * .8)); }
   /** Suit assistant. Uses the browser's speech engine when available; the subtitle always shows. */
-  say(text, force) {
-    this.onSay?.(text); if (!this.s.voice || !window.speechSynthesis) return;
-    try { const sy = window.speechSynthesis; if (sy.speaking || sy.pending) { if (!force) return; sy.cancel(); } const u = new SpeechSynthesisUtterance(text); this.vo = this.vo || sy.getVoices().find(v => /en[-_]GB/i.test(v.lang) && /female|sonia|libby|kate|serena|hazel|google/i.test(v.name)) || sy.getVoices().find(v => /^en/i.test(v.lang)); if (this.vo) u.voice = this.vo; u.rate = 1.08; u.pitch = 1.05; u.volume = clamp(this.s.master * 1.1); sy.speak(u); } catch { /* speech is optional */ }
+  say(text, force, who) {
+    this.onSay?.(who ? who + ': ' + text : text); if (!this.s.voice || !window.speechSynthesis) return;
+    try { const sy = window.speechSynthesis; if (sy.speaking || sy.pending) { if (!force) return; sy.cancel(); } const u = new SpeechSynthesisUtterance(text); this.vo = this.vo || sy.getVoices().find(v => /en[-_]GB/i.test(v.lang) && /female|sonia|libby|kate|serena|hazel|google/i.test(v.name)) || sy.getVoices().find(v => /^en/i.test(v.lang)); if (this.vo) u.voice = this.vo; u.rate = who ? 1.12 : 1.04; u.pitch = who ? .72 : .95; if (who) { this.vo2 = this.vo2 || sy.getVoices().find(v => /en[-_]US/i.test(v.lang) && v !== this.vo) || this.vo; if (this.vo2) u.voice = this.vo2; } u.volume = clamp(this.s.master * 1.1); sy.speak(u); } catch { /* speech is optional */ }
   }
 }

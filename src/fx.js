@@ -25,6 +25,7 @@ void main(){float r=length(vQ);float k=vT.y,a;vec3 c=vC.rgb;
  if(vT.x<.5){a=pow(max(1.-r,0.),2.2);a*=1.-k;}
  else if(vT.x<1.5){vec4 n=texture2D(uNoise,vQ*.17+vT.z*7.+k*.05);float d=1.-r+(n.r-.5)*.9+(n.b-.5)*.35;a=smoothstep(.05,.62,d)*smoothstep(1.,.72,r)*smoothstep(0.,.08,k)*pow(1.-k,1.3);${additive ? 'c=mix(c,c*vec3(1.,.35,.12),smoothstep(.0,.7,k+.35-d*.4));a*=smoothstep(.0,.5,d);' : 'float sh=.45+.55*smoothstep(-.8,.8,vQ.y+(n.g-.5));c*=uKeyCol*.30*sh+uZenith*.45+uHorizon*.42+uFlash*.4;'}}
  else if(vT.x<2.5){a=(1.-abs(vQ.x))*(1.-abs(vQ.y));a=pow(a,1.4)*(1.-k*k);}
+ else if(vT.x>3.5){float an=atan(vQ.y,vQ.x),n1=texture2D(uNoise,vec2(an*.4777+vT.z*9.,vT.z)).b,n2=texture2D(uNoise,vec2(an*.1592+vT.z*5.,.3)).g;float R=mix(.22,1.,smoothstep(.42,.75,n1*.7+n2*.35));a=pow(max(1.-r/R,0.),1.35)*1.1*(1.-k)*(1.-k)+pow(max(1.-r*1.6,0.),3.)*2.*(1.-k);}
  else{float w=.13*(1.-k)+.02;a=smoothstep(w,0.,abs(r-.82))*(1.-k);}
  a*=vC.a;if(vT.x<1.5)a*=soft(vT.x<.5?.6:2.2);if(a<.003)discard;
  ${additive ? 'gl_FragColor=vec4(c*a,1.);' : 'gl_FragColor=vec4(applyFog(c,cameraPosition,vW),a);'}}`,
@@ -106,7 +107,9 @@ export class FX {
   debris(p, n, sp, col = [.12, .12, .13], s = 1, base = V()) { for (let i = 0; i < n; i++) { const o = this.debs[this.dbi]; const sh = rand(.6, 1.4); this.deb.setColorAt(this.dbi, new THREE.Color(col[0] * sh, col[1] * sh, col[2] * sh)); this.dbi = (this.dbi + 1) % this.debs.length; o.t = rand(2.5, 5); o.p.copy(p); o.v.set(rand(-1, 1), rand(.1, 1.3), rand(-1, 1)).normalize().multiplyScalar(sp * rand(.4, 1)).add(base); o.w.set(rand(-9, 9), rand(-9, 9), rand(-9, 9)); o.s = s * rand(.25, 1); o.q.set(rand(), rand(), rand(), 1).normalize(); } this.deb.instanceColor.needsUpdate = true; }
   sparks(p, n, sp, col = [3, 1.6, .5], dir = null, base = V(), sz = .05) { for (let i = 0; i < n; i++) { T0.set(rand(-1, 1), rand(-1, 1), rand(-1, 1)); if (dir) T0.multiplyScalar(.75).add(dir); T0.normalize().multiplyScalar(sp * rand(.25, 1)).add(base); this.add.spawn(2, p, T0, rand(.25, .8), sz, sz * .4, col[0], col[1], col[2], 1.4, 1.5, -14); } }
   smoke(p, n, s, col = [.35, .34, .33], life = 2.5, v = V(0, 2, 0), sp = 2) { for (let i = 0; i < n; i++) { T0.set(rand(-1, 1), rand(-.4, 1), rand(-1, 1)).multiplyScalar(sp).add(v); this.alpha.spawn(1, p, T0, life * rand(.6, 1.2), s * .5, s * rand(1.4, 2.4), col[0], col[1], col[2], rand(.35, .7), 1.2, .5, rand(6), rand(-.5, .5)); } }
-  glow(p, s, col, life = .2, a = 1) { this.add.spawn(0, p, V(), life, s, s * .6, col[0], col[1], col[2], a); }
+  glow(p, s, col, life = .2, a = 1, v = V()) { this.add.spawn(0, p, v, life, s, s * .6, col[0], col[1], col[2], a); }
+  /** Spiky flash, used when the thrusters light. */
+  star(p, s, col, life = .2, v = V()) { for (let i = 0; i < 3; i++) this.add.spawn(4, p, v, life * rand(.7, 1.1), s * rand(.8, 1.1), s * rand(1.2, 1.5), col[0], col[1], col[2], .9, 0, 0, rand(6), rand(-1, 1)); }
   explosion(p, k = 1, base = V(), o = {}) {
     const e = [2.8, 1.25, .38];
     this.glow(p, 6 * k, [3, 1.8, .9], .2, 1.1); this.glow(p, 13 * k, [.8, .32, .1], .36, .7);

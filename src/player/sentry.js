@@ -14,6 +14,8 @@ export class Sentry {
   /** Take over the exact pose and place of another rig. */
   copy(rig, pos, yaw) { for (const n of JOINTS) { this.rig.j[n].quaternion.copy(rig.j[n].quaternion); this.rest[n] = rig.j[n].quaternion.clone(); } this.root.position.copy(rig.root.position); this.root.quaternion.copy(rig.root.quaternion); this.lift = rig.root.position.y - pos.y; this.pos.copy(pos); this.yaw = yaw; }
   goTo(p, yaw) { const a = this.pos.clone(), d = a.distanceTo(p); this.fly = { a, b: p.clone(), yaw, t: 0, d: clamp(d / 75, 1.0, 3.6), h: clamp(d * .22, 5, 60) }; this.want = 0; this.g.sound.play('ignite', this.pos); this.g.fx.dust(V(a.x, a.y - 1, a.z), 1, 10, 7); }
+  /** Used by the mid-air change: fly under direct control, holding the flight pose. */
+  glide(dt, pos, quat, th, open) { this.root.visible = true; this.root.position.copy(pos); this.root.quaternion.copy(quat); this.pos.copy(pos); this.open = open; for (const n of JOINTS) { const p = FLY[n]; this.rig.j[n].quaternion.slerp(p ? Q.setFromEuler(E.set(p[0], p[1], p[2])) : Q.identity(), 1 - Math.exp(-6 * dt)); } this.rig.setOpen(open, 0, .25); this.flames.forEach((f, i) => f.set(i < 2 && this.rig.mat.userData.u.uPart?.value > 1.5 ? 0 : th, .15 + th * .8)); this.rig.mat.userData.u.uGlowI.value = 1; }
   update(dt) {
     this.open = damp(this.open, this.want, 3.2, dt); if (Math.abs(this.open - this.want) < .004) this.open = this.want; const f = this.fly; let th = 0;
     if (f) {

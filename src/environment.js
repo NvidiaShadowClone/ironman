@@ -10,8 +10,8 @@ const STOPS = [
   { e: -.24, zen: C(.006, .011, .026), hor: C(.030, .042, .072), glow: C(0, 0, 0), sun: C(0, 0, 0), hemi: 1.5 },
   { e: -.07, zen: C(.018, .035, .10), hor: C(.13, .10, .16), glow: C(.40, .13, .05), sun: C(0, 0, 0), hemi: .9 },
   { e: .03, zen: C(.055, .10, .25), hor: C(.44, .27, .22), glow: C(1.25, .44, .10), sun: C(2.5, .92, .30), hemi: .7 },
-  { e: .18, zen: C(.085, .18, .39), hor: C(.52, .54, .60), glow: C(.62, .33, .13), sun: C(3.7, 2.5, 1.45), hemi: .92 },
-  { e: .55, zen: C(.075, .20, .47), hor: C(.46, .59, .74), glow: C(.14, .11, .06), sun: C(4.1, 3.7, 3.1), hemi: 1 },
+  { e: .18, zen: C(.052, .125, .36), hor: C(.44, .49, .66), glow: C(.62, .33, .13), sun: C(4.9, 3.25, 1.85), hemi: .66 },
+  { e: .55, zen: C(.044, .135, .42), hor: C(.38, .51, .78), glow: C(.14, .11, .06), sun: C(5.4, 4.75, 3.85), hemi: .70 },
 ];
 const MOON = C(.34, .44, .62);
 
@@ -98,9 +98,11 @@ void main(){vec3 d=normalize(vD);
     const sun = this.sun = new THREE.DirectionalLight(0xffffff, 1);
     sun.castShadow = true; sun.shadow.bias = -.0004; sun.shadow.normalBias = .35;
     const sc = sun.shadow.camera; sc.near = 1; sc.far = 3000;
+    // second cascade: the same sun, seen from close up; its colour is never added
+    const sn = this.sunN = new THREE.DirectionalLight(0xffffff, 0); sn.castShadow = true; sn.shadow.camera.near = 1; sn.shadow.camera.far = 3000; sn.layers.enableAll(); this.farT = 0;
     this.hemi = new THREE.HemisphereLight(0xffffff, 0x888888, .5);
     sun.layers.enableAll(); this.hemi.layers.enableAll();
-    scene.add(sun, sun.target, this.hemi);
+    scene.add(sun, sun.target, sn, sn.target, this.hemi); sun.shadow.autoUpdate = false; sun.shadow.getFrustum().shadow = sn.shadow.getFrustum().shadow = true;
 
     // image-based lighting
     this.pmrem = new THREE.PMREMGenerator(pipe.r);
@@ -150,11 +152,11 @@ void main(){vec3 p=mod(aP*uBox+uOff-cameraPosition,uBox)-uBox*.5;float d=length(
     const W = { day: 1, canyon: out * day * 2, alpine: alp * day * 2, jungle: this.kk * day * 2.2, golden: gold * 2.4, night: night * 5, grey: grey * 3, studio: this.indoor * 8 }, T = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]; let sum = 0; for (const k in W) sum += W[k];
     const flat = L => [...L.l, ...L.g, ...L.n, L.s, L.c]; for (const k in W) flat(LOOKS[k]).forEach((v, i) => { T[i] += v * W[k] / sum; });
     const N = flat(LOOKS.none), k = this.look === 'natural' ? .25 : this.look === 'vivid' ? 1.35 : 1; T.forEach((v, i) => { T[i] = N[i] + (v - N[i]) * k; }); if (this.look === 'vivid') T[9] += .10;
-    const c = this.gr = this.gr ? this.gr.map((v, i) => damp(v, T[i], 1.6, dt)) : T, G_ = this.pipe.grade; G_.uLift.value.set(c[0], c[1], c[2]); G_.uGam.value.set(c[3], c[4], c[5]); G_.uGain.value.set(c[6], c[7], c[8]); G_.uSat.value = c[9]; G_.uCon.value = c[10];
+    const c = this.gr = this.gr ? this.gr.map((v, i) => damp(v, T[i], 1.6, dt)) : T, G_ = this.pipe.grade; G_.uLift.value.set(c[0], c[1], c[2]); G_.uGam.value.set(c[3], c[4], c[5]); G_.uGain.value.set(c[6], c[7], c[8]); G_.uSat.value = c[9]; G_.uCon.value = c[10]; const kr = this.look === 'natural' ? 0 : (this.look === 'vivid' ? .5 : .88) * lerp(1, .35, night) * lerp(1, .55, grey) * lerp(1, .55, this.indoor); G_.uCrush.value = damp(G_.uCrush.value, kr, 1.6, dt);
   }
   setTime(t) { this.time = ((t % 24) + 24) % 24; }
   setWeather(w, instant) { this.weather = w; this.weatherT = rand(150, 320); if (instant) this.cur = { ...WEATHERS[w] }; }
-  setShadowSize(n) { const s = this.sun.shadow; s.mapSize.set(n, n); s.map?.dispose(); s.map = null; }
+  setShadowSize(n, near, far, every) { for (const [l, k] of [[this.sun, n], [this.sunN, near]]) { const s = l.shadow; s.mapSize.set(k, k); s.map?.dispose(); s.map = null; } this.farR = far; this.farN = every; this.farT = 0; }
   get isNight() { return G.uNight.value > .5; }
 
   update(dt, focus, camPos, vel, alt) {
@@ -184,20 +186,23 @@ void main(){vec3 p=mod(aP*uBox+uOff-cameraPosition,uBox)-uBox*.5;float d=length(
     G.uGround.value.r += G.uKeyCol.value.r * .035; G.uGround.value.g += G.uKeyCol.value.g * .033; G.uGround.value.b += G.uKeyCol.value.b * .028;
     if (night > .3) { G.uGround.value.r += .018 * night; G.uGround.value.g += .013 * night; G.uGround.value.b += .009 * night; }
     G.uCover.value = c.cover; G.uFogA.value = c.fog; G.uFogB.value = lerp(.0011, .0022, clamp(c.fog / .001));
-    const kk = this.indoor ? 0 : karst(camPos.x, camPos.z) * (1 - smooth(900, 2200, camPos.y)); this.kk = damp(this.kk ?? kk, kk, .8, dt); G.uTeal.value = this.kk * .85 * (1 - night) * (1 - g * .6); G.uMist.value = this.kk * lerp(.0012, .0019, g) * (1 + .5 * (1 - smooth(.05, .5, sd.y))); G.uFogA.value += this.kk * .00021; G.uRain.value = c.rain; G.uWet.value = damp(G.uWet.value, c.rain > .15 ? 1 : 0, c.rain > .15 ? .12 : .03, dt);
+    const kk = this.indoor ? 0 : karst(camPos.x, camPos.z) * (1 - smooth(900, 2200, camPos.y)); this.kk = damp(this.kk ?? kk, kk, .8, dt); G.uTeal.value = this.kk * .85 * (1 - night) * (1 - g * .6); G.uMist.value = this.kk * lerp(.0019, .0026, g) * (1 + .5 * (1 - smooth(.05, .5, sd.y))); G.uFogA.value += this.kk * .00034 + .000035 * (1 - g); G.uRain.value = c.rain; G.uWet.value = damp(G.uWet.value, c.rain > .15 ? 1 : 0, c.rain > .15 ? .12 : .03, dt);
 
     // key light + texel-snapped shadow frustum that widens with altitude
-    const s = this.sun, sc = s.shadow.camera, ext = lerp(130, 620, smooth(20, 700, alt)) * (1 - this.indoor) + 34 * this.indoor;
-    if (Math.abs(sc.right - ext) > ext * .12) { sc.left = sc.bottom = -ext; sc.right = sc.top = ext; sc.updateProjectionMatrix(); }
-    s.color.copy(G.uKeyCol.value); s.intensity = 1.0;
-    const tex = (sc.right * 2) / s.shadow.mapSize.x, dir = G.uKeyDir.value;
-    const ahead = V().copy(vel).multiplyScalar(.35); if (ahead.length() > ext * .5) ahead.setLength(ext * .5);
+    const dir = G.uKeyDir.value; this.sun.color.copy(G.uKeyCol.value); this.sun.intensity = 1.0;
+    const place = (s, ext, lead) => { const sc = s.shadow.camera; if (Math.abs(sc.right - ext) > ext * .12) { sc.left = sc.bottom = -ext; sc.right = sc.top = ext; sc.updateProjectionMatrix(); }
+    const tex = (sc.right * 2) / s.shadow.mapSize.x;
+    const ahead = V().copy(vel).multiplyScalar(lead); if (ahead.length() > ext * .5) ahead.setLength(ext * .5);
     const f = V().copy(focus).add(ahead);
     const m = this._m || (this._m = new THREE.Matrix4()), im = this._im || (this._im = new THREE.Matrix4());
     m.lookAt(dir, V(), UPV); im.copy(m).invert(); f.applyMatrix4(im); f.x = Math.round(f.x / tex) * tex; f.y = Math.round(f.y / tex) * tex; f.applyMatrix4(m);
     s.target.position.copy(f); s.position.copy(f).addScaledVector(dir, 1500);
-    s.shadow.normalBias = tex * 2.7; s.shadow.bias = -Math.max(.05, tex * .8) / 3000;
-    this.hemi.color.copy(z).lerp(h, .6); { const q = this.hemi.color, l = q.r * .3 + q.g * .5 + q.b * .2; q.lerp(C(l * 1.02, l, l * .97), .38 * (1 - night)); } this.hemi.groundColor.copy(G.uGround.value); this.hemi.intensity = hemi * lerp(1.15, .85, night) * (1 + this.kk * (1.0 + night * 1.3));
+    s.shadow.normalBias = tex * 2.4; s.shadow.bias = -Math.max(.03, tex * .8) / 3000; s.updateMatrixWorld(); s.target.updateMatrixWorld(); };
+    const hi = smooth(20, 700, alt); place(this.sunN, this.indoor ? 14 : lerp(24, 46, hi), .02);
+    // the wide map barely changes between frames: redraw it every few, or at once when the light or the view jumps
+    const fx = this.farP || (this.farP = V(1e9, 0, 0)), fe = this.indoor ? 60 : lerp(this.farR || 420, 1000, hi); if (--this.farT < 0 || fx.distanceTo(focus) > fe * .22 || this.farI !== this.indoor) { this.farT = this.farN || 3; fx.copy(focus); this.farI = this.indoor; place(this.sun, fe, .35); this.sun.shadow.needsUpdate = true; }
+    G.uCShO.value.w = this.pipe.cloudsOn && !this.indoor ? .86 * (1 - night * .5) * (1 - smooth(.6, .8, c.cover)) : 0;
+    this.hemi.color.copy(z).lerp(h, .6); { const q = this.hemi.color, l = q.r * .3 + q.g * .5 + q.b * .2; q.lerp(C(l * 1.02, l, l * .97), .38 * (1 - night)); } this.hemi.groundColor.copy(G.uGround.value); this.hemi.intensity = hemi * lerp(1.15, 1.1, night) * (1 + this.kk * (.55 + night * 1.3));
     this.hemi.intensity += G.uFlash.value * 1.5;
 
     this.dome.position.copy(camPos); this._grade(dt, camPos, sd.y, night, g);
@@ -208,7 +213,7 @@ void main(){vec3 p=mod(aP*uBox+uOff-cameraPosition,uBox)-uBox*.5;float d=length(
       const old = this.envRT; this.envRT = this.pmrem.fromScene(this.envScene, 0, .1, 100);
       this.pipe.scene.environment = this.envRT.texture; old?.dispose();
     }
-    this.pipe.scene.environmentIntensity = .9;
+    this.pipe.scene.environmentIntensity = lerp(.74, .9, night);
 
     // rain, air streaks
     const speed = vel.length(), R = this.rain, below = camPos.y < 1500 && !this.indoor;

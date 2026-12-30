@@ -22,7 +22,11 @@ function parse(buf) {
   g.setAttribute('position', xyz(arr('position'))); g.setAttribute('normal', new THREE.InterleavedBufferAttribute(new THREE.InterleavedBuffer(arr('normal'), 4), 3, 0, true));
   if (H.arrays.aC) { g.setAttribute('aC', xyz(arr('aC'), 1 / 8000)); g.setAttribute('aP', xyz(arr('aP'), Math.PI / 32767)); for (const n of ['aX', 'aS']) g.setAttribute(n, new THREE.BufferAttribute(arr(n), 4, true)); g.setAttribute('aO', new THREE.BufferAttribute(arr('aO'), 4, true)); }
   g.setAttribute('uv', new THREE.BufferAttribute(arr('uv'), 2, true)); g.setAttribute('skinIndex', new THREE.BufferAttribute(arr('skinIndex'), 4)); g.setAttribute('skinWeight', new THREE.BufferAttribute(arr('skinWeight'), 4, true));
-  g.setIndex(new THREE.BufferAttribute(arr('index'), 1)); return { H, geo: g };
+  g.setIndex(new THREE.BufferAttribute(arr('index'), 1));
+  // height below which every plate has locked at assembly time t: whatever the pilot has under it need not be drawn
+  const N = 64, y0 = -1.05, y1 = 1.1, mx = new Float32Array(N); if (H.arrays.aC) { const C = g.attributes.aC.array, O = g.attributes.aO.array; for (let i = 0; i < H.v; i++) { if (C[i * 4 + 3] > .5 && C[i * 4 + 3] < 1.5) continue; const b = clamp(Math.floor((C[i * 4 + 1] - y0) / (y1 - y0) * N), 0, N - 1), o = O[i * 4] / 255; if (o > mx[b]) mx[b] = o; } for (let i = 1; i < N; i++) mx[i] = Math.max(mx[i], mx[i - 1]); }
+  const cover = t => { let i = 0; while (i < N && mx[i] + .23 <= t) i++; return i ? y0 + (i - 2) / N * (y1 - y0) : -9; };
+  return { H, geo: g, cover };
 }
 /** Fetch one suit (cached). Resolves to null when its files are not available. */
 export function loadModel(id) {
@@ -39,7 +43,7 @@ export function loadModel(id) {
 // Every plate carries its own hinge: aP = pivot + angle, aX = axis + air-brake flag, aS = the slide that frees it first,
 // aC = centre + kind (0 plate, 1 piston, 2 faceplate, 3 helmet), aO = order + three random bytes.
 // The same code runs in the colour and the shadow pass, so an open suit casts an open suit's shadow.
-const VERT_PARS = `varying float vHd,vMech,vLift;varying vec3 vOb;uniform vec2 uHide;uniform vec3 uHd;
+const VERT_PARS = `varying float vHd,vMech,vLift;varying vec3 vOb;uniform vec2 uHide,uThumb;uniform vec3 uHd,uWr,uFrom;uniform float uPart,uCut,uMaskY,uMaskZ,uThin;varying float vFly;
 #ifdef PLATES
 attribute vec4 aC,aO,aP,aX,aS;uniform float uAsm,uSpread,uOpen,uFace,uVent,uPad;uniform vec3 uHead;varying vec3 vFz;
 vec3 rod(vec3 v,vec3 a,float t){float c=cos(t),s=sin(t);return v*c+cross(a,v)*s+a*dot(a,v)*(1.-c);}
@@ -51,17 +55,23 @@ vec3 plateP(vec3 p){ vec3 k=plateK();if(k.x>0.){ vec3 a=normalize(aX.xyz+1e-5);i
 const VERT_NORMAL = `#ifdef PLATES
 objectNormal=plateN(objectNormal);
 #endif`;
-const VERT_BODY = `vOb=position;vHd=0.;vMech=0.;vLift=0.;
+const VERT_BODY = `vOb=position;vHd=position.y<uMaskY||position.z<uMaskZ?1.:0.;vFly=0.;
 #ifdef USE_SKINNING
-{ float si=skinIndex.x;if(uHide.x>.5&&(si==3.||si==4.))vHd=1.;if(uHide.y>.5&&si>1.5&&si<16.5)vHd=1.;transformed+=uHd*dot(vec4(equal(skinIndex,vec4(4.))),skinWeight); }
+if(uThin>0.&&skinIndex.x!=4.&&(skinIndex.x<11.||skinIndex.x>16.))transformed-=normal*uThin*(skinIndex.x==3.?.0:1.-smoothstep(.26,.38,position.y));
+#endif
+vMech=0.;vLift=0.;
+#ifdef USE_SKINNING
+if(uThumb.x+uThumb.y>.01&&skinIndex.x>10.5&&skinIndex.x<12.5){ float s=skinIndex.x<11.5?1.:-1.,z0=uWr.z+.034,k=smoothstep(.0,.026,transformed.z-z0)*(s>0.?uThumb.x:uThumb.y),a=-s*1.25*k,b=.75*k;vec3 o=vec3(uWr.x*s,uWr.y-.045,z0),q=transformed-o;float c=cos(a),n=sin(a);q.xz=mat2(c,-n,n,c)*q.xz;c=cos(b);n=sin(b);q.yz=mat2(c,-n,n,c)*q.yz;transformed=o+q; }
+{ float si=skinIndex.x;if(uHide.x>.5&&(si==3.||si==4.))vHd=1.;if(uHide.y>.5&&((si>.5&&si<2.5)||(si>4.5&&si<6.5)))vHd=1.;transformed+=uHd*dot(vec4(equal(skinIndex,vec4(4.))),skinWeight); }
 #endif
 #ifdef PLATES
+if(uPart>.5){float b=step(aC.y,uCut);if(uPart<1.5?b<.5:b>.5)vHd=1.;}
 vMech=aC.w>.5&&aC.w<1.5?1.:0.;vLift=max(smoothstep(.05,.45,plateK().x),uPad*smoothstep(.1,.6,uOpen));vFz=vec3(9.);
 #ifdef USE_SKINNING
 if(skinIndex.x==4.&&(aC.w<.5||aC.w>2.5))vFz=position-uHead;
 #endif
 transformed=plateP(transformed);if(vMech>.5)transformed=mix(aC.xyz,transformed,smoothstep(.0,.22,clamp(uOpen*1.7-(1.-aO.x)*.7,0.,1.)));
-if(uAsm<1.){ float k=clamp((uAsm-aO.x)/.22,0.,1.),e=pow(1.-k,3.);vec3 C=plateP(aC.xyz),d=normalize(vec3(aO.y-.5,aO.z*.7-.15,aO.w-.5)+1e-4);
+if(uAsm<1.){ float k=clamp((uAsm-aO.x)/.22,0.,1.),e=pow(1.-k,3.);vec3 C=plateP(aC.xyz),d=normalize(vec3(aO.y-.5,aO.z*.7-.15,aO.w-.5)+uFrom*1.15+1e-4);vFly=step(.001,k)*(1.-smoothstep(.86,1.,k));if(dot(uFrom,uFrom)>.01){float w=e*(2.2+aO.y*1.6);d=rod(d,normalize(uFrom),w);}
   vec3 a=vec3(aO.z*8.-4.,aO.w*8.-4.,0.)*e,p=transformed-C;float c=cos(a.x),s=sin(a.x);p.yz=mat2(c,s,-s,c)*p.yz;c=cos(a.y);s=sin(a.y);p.xz=mat2(c,-s,s,c)*p.xz;
   p*=k<=0.?0.:.3+.7*min(1.,k*3.);transformed=C+p+d*e*uSpread*(1.-.3*smoothstep(0.,.75,k))+normalize(vec3(C.x,0.,C.z+1e-3))*.12*(1.-smoothstep(.85,1.,k)); }
 #endif`;
@@ -71,7 +81,7 @@ export function modelMaterial(M, design, cols, physical) {
   const { c, n, m, x } = M.tex, T = physical ? THREE.MeshPhysicalMaterial : THREE.MeshStandardMaterial;
   const mat = new T({ map: c, normalMap: n, aoMap: m, roughnessMap: m, metalnessMap: m, emissiveMap: x, emissive: 0xffffff, roughness: 1, metalness: 1, aoMapIntensity: 1, side: THREE.DoubleSide, shadowSide: THREE.FrontSide });
   const plates = !!M.H.arrays.aC; if (plates) mat.defines = { ...mat.defines, PLATES: 1 }; if (physical && design.coat) { mat.clearcoat = design.coat; mat.clearcoatRoughness = .34; }
-  const u = mat.userData.u = { uC: { value: Array.from({ length: 5 }, () => new THREE.Color()) }, uGlowI: { value: 1 }, uDmg: { value: 0 }, uHeat: { value: 0 }, uFill: { value: .06 }, uAsm: { value: 1 }, uSpread: { value: 5 }, uOpen: { value: 0 }, uFace: { value: 0 }, uVent: { value: 0 }, uPad: { value: design.entry === 'back' ? .55 : 0 }, uHead: { value: new THREE.Vector3(...M.H.joints.head) }, uHd: { value: new THREE.Vector3() }, uHide: { value: new THREE.Vector2() }, uTint: { value: new THREE.Vector2() }, uHue: { value: new THREE.Vector4(-9, 1, -9, 1) } };
+  const u = mat.userData.u = { uC: { value: Array.from({ length: 5 }, () => new THREE.Color()) }, uGlowI: { value: 1 }, uDmg: { value: 0 }, uHeat: { value: 0 }, uFill: { value: .06 }, uJet: { value: new THREE.Vector4(...(M.H.anchors?.back || [0, 9, 0]).slice(0, 3), 0) }, uAsm: { value: 1 }, uSpread: { value: 5 }, uOpen: { value: 0 }, uFace: { value: 0 }, uVent: { value: 0 }, uPad: { value: design.entry === 'back' ? .55 : 0 }, uHead: { value: new THREE.Vector3(...M.H.joints.head) }, uHd: { value: new THREE.Vector3() }, uHide: { value: new THREE.Vector2() }, uFrom: { value: new THREE.Vector3() }, uPart: { value: 0 }, uCut: { value: M.H.joints.kneeL[1] - .03 }, uMaskY: { value: -9 }, uMaskZ: { value: -9 }, uThin: { value: 0 }, uThumb: { value: new THREE.Vector2() }, uWr: { value: new THREE.Vector3(...M.H.joints.wristL) }, uTint: { value: new THREE.Vector2() }, uHue: { value: new THREE.Vector4(-9, 1, -9, 1) } };
   mat.userData.setCols = q => {
     const k = u.uC.value, D = design.cols; [0, 1, 2].forEach(i => k[i].set(q[i])); k[4].set(q[3]); u.uTint.value.set(q[0] !== D[0] ? 1 : 0, q[1] !== D[1] ? 1 : 0);
     const h = design.hue || []; u.uHue.value.set(h[0] ?? -9, h[1] ?? 1, h[2] ?? -9, h[3] ?? 1);
@@ -80,7 +90,7 @@ export function modelMaterial(M, design, cols, physical) {
   const vs = sh => { sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\n' + VERT_PARS).replace('#include <beginnormal_vertex>', '#include <beginnormal_vertex>\n' + VERT_NORMAL).replace('#include <begin_vertex>', '#include <begin_vertex>\n' + VERT_BODY); };
   patch(mat, sh => {
     Object.assign(sh.uniforms, u); vs(sh);
-    sh.fragmentShader = sh.fragmentShader.replace('#include <common>', `#include <common>\nvarying float vHd,vMech,vLift;varying vec3 vOb;uniform vec3 uC[5];uniform vec4 uHue;uniform vec2 uTint;uniform float uGlowI,uDmg,uHeat,uFill,uPad;
+    sh.fragmentShader = sh.fragmentShader.replace('#include <common>', `#include <common>\nvarying float vHd,vMech,vLift,vFly;varying vec3 vOb;uniform vec3 uC[5];uniform vec4 uHue;uniform vec2 uTint;uniform float uGlowI,uDmg,uHeat,uFill,uPad;uniform vec4 uJet;
 #ifdef PLATES
 uniform float uFace,uOpen;varying vec3 vFz;
 #endif
@@ -97,7 +107,11 @@ inner=max(vMech,gl_FrontFacing?0.:1.);if(inner>.5){ vec3 q=vOb*vec3(34.,46.,34.)
 #endif`)
       .replace('#include <roughnessmap_fragment>', '#include <roughnessmap_fragment>\nroughnessFactor=clamp(roughnessFactor+scorch*.4-uWet*.10,.05,1.);\n#ifdef PLATES\nif(inner>.5)roughnessFactor=uPad>0.?.82:mix(.95,vMech>.5?.24:.42+.3*n2.g,vLift);\n#endif')
       .replace('#include <metalnessmap_fragment>', '#include <metalnessmap_fragment>\nmetalnessFactor*=1.-scorch*.6;\n#ifdef PLATES\nif(inner>.5)metalnessFactor=uPad>0.?0.:.92*vLift;\n#endif')
-      .replace('#include <emissivemap_fragment>', `{ float g=texture2D(emissiveMap,vEmissiveMapUv).r;g*=g;totalEmissiveRadiance=mix(uC[4],vec3(1.),.22)*g*3.1*uGlowI+vec3(1.,.25,.05)*scorch*uHeat*2.*step(.55,n2.b)+diffuseColor.rgb*uFill; }
+      .replace('#include <emissivemap_fragment>', `{ float g=texture2D(emissiveMap,vEmissiveMapUv).r;g*=g;totalEmissiveRadiance=mix(uC[4],vec3(1.),.22)*g*3.1*uGlowI+vec3(1.,.25,.05)*scorch*uHeat*2.*step(.55,n2.b)+diffuseColor.rgb*uFill;
+ // light wrapping round the silhouette, and the glare of the back jets on the plates beside them
+ vec3 vd=normalize(vViewPosition);float fr=pow(1.-saturate(dot(normal,vd)),3.2),bk=saturate(-dot((viewMatrix*vec4(uKeyDir,0.)).xyz,vd)*.8+.35);totalEmissiveRadiance+=(uKeyCol*.20*bk*cloudShade()+uZenith*.55+uHorizon*.10)*fr*(.25+diffuseColor.rgb*1.6)*saturate(dot(normal,(viewMatrix*vec4(uKeyDir,0.)).xyz)*.5+.62);
+ totalEmissiveRadiance+=mix(uC[4],vec3(1.),.3)*vFly*(.03+.75*pow(1.-saturate(dot(normal,vd)),2.));   // plates in flight ride on their own small thrusters
+ vec3 jd=vec3(abs(vOb.x),vOb.yz)-uJet.xyz;totalEmissiveRadiance+=(diffuseColor.rgb*1.2+.06)*uC[4]*uJet.w*exp(-dot(jd,jd)*22.); }
 #ifdef PLATES
 if(inner>.5)totalEmissiveRadiance=diffuseColor.rgb*(uFill+.05)+mix(uC[4],vec3(1.),.1)*max(0.,inner-1.)*step(.80,h21(floor(vOb.xy*60.)))*1.6*uGlowI;
 #endif`);

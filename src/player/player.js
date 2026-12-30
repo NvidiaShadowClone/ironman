@@ -1,11 +1,13 @@
 // The player: locomotion state machine, flight model, collision response, suit state and thruster effects.
 import * as THREE from 'three';
-import { V, UP, clamp, damp, lerp, smooth, wrapPi, rand, TAU, easeInOut } from '../util.js';
-import { SuitRig, DESIGNS } from './suit.js';
+import { easeOut, V, UP, clamp, damp, lerp, smooth, wrapPi, rand, TAU, easeInOut } from '../util.js';
+import { SuitRig, DESIGNS, JOINTS } from './suit.js';
 import { MODELS } from './model.js';
+import { plant } from './clear.js';
 import { Animator } from './anim.js';
 import { EMOTES } from './clips.js';
 import { Sentry } from './sentry.js';
+import { FirstPerson } from './fps.js';
 import { Flame } from '../fx.js';
 import { height, waterAt, HANGAR, inCity } from '../world/terrain.js';
 import { G, LAYER, fxMat } from '../glsl.js';
@@ -26,7 +28,7 @@ export class Player {
     const cg = new THREE.CylinderGeometry(.35, 3.4, 3.6, 40, 8, true); cg.translate(0, -1.2, 0); this.cone = new THREE.Mesh(cg, fxMat({ uniforms: { uA: { value: 0 } }, side: THREE.DoubleSide, vertexShader: 'varying vec2 vUv;varying vec3 vN,vV;void main(){vUv=uv;vec3 q=position;float k=1.-uv.y;q.xz*=1.+k*k*.55;vec4 p=modelViewMatrix*vec4(q,1.);vN=normalize(normalMatrix*normal);vV=normalize(-p.xyz);gl_Position=projectionMatrix*p;}', fragmentShader: 'uniform float uA,uTime;uniform vec3 uKeyCol,uZenith,uHorizon;uniform sampler2D uNoise;varying vec2 vUv;varying vec3 vN,vV;void main(){float n=texture2D(uNoise,vec2(vUv.x*3.,vUv.y*.35+uTime*3.)).r*.7+texture2D(uNoise,vec2(vUv.x*8.,vUv.y+uTime*5.)).g*.3;float e=smoothstep(0.,.35,vUv.y)*smoothstep(1.,.72,vUv.y);float r=.35+.65*pow(1.-abs(dot(vN,vV)),1.5);gl_FragColor=vec4(uKeyCol*.33+uZenith*.4+uHorizon*.5,uA*e*r*smoothstep(.22,.7,n));}' })); this.cone.layers.set(LAYER.FX); this.cone.visible = false; this.cone.renderOrder = 17; pipe.scene.add(this.cone); this.coneA = 0;
     // shield
     this.shm = fxMat({ uniforms: { uK: { value: 0 }, uHit: { value: V(0, 0, 1) }, uHitA: { value: 0 }, uC: { value: glow } }, blending: THREE.AdditiveBlending, side: THREE.DoubleSide, vertexShader: 'varying vec3 vP,vN,vV;void main(){vP=position;vec4 p=modelViewMatrix*vec4(position,1.);vN=normalize(normalMatrix*normal);vV=normalize(-p.xyz);gl_Position=projectionMatrix*p;}', fragmentShader: `uniform float uK,uHitA,uTime;uniform vec3 uHit,uC;varying vec3 vP,vN,vV;float hex(vec2 p){p=abs(p);return max(dot(p,vec2(.5,.8660254)),p.x);}void main(){vec3 d=normalize(vP);vec2 uv=vec2(atan(d.z,d.x)*5.,d.y*8.);vec2 r=vec2(1.,1.7320508),h=r*.5;vec2 a=mod(uv,r)-h,b=mod(uv-h,r)-h;vec2 g=dot(a,a)<dot(b,b)?a:b;float e=smoothstep(.40,.49,hex(g));float f=pow(1.-abs(dot(vN,vV)),2.6);float hd=acos(clamp(dot(d,uHit),-1.,1.));float w=smoothstep(.22,0.,abs(hd-(1.-uHitA)*2.2))*uHitA;float sc=.5+.5*sin(d.y*9.-uTime*5.);float a1=f*.7+e*(.10+.35*f+.16*sc)+w*(.6+1.6*e);gl_FragColor=vec4((uC*1.3+.12)*a1*uK,1.);}` }); this.shMesh = new THREE.Mesh(new THREE.SphereGeometry(1.55, 40, 28), this.shm); this.shMesh.layers.set(LAYER.FX); this.shMesh.visible = false; this.shMesh.renderOrder = 23; pipe.scene.add(this.shMesh); this.shK = 0;
-    this._q = new THREE.Quaternion(); this.nz = 0; this.rip = 0;
+    this._q = new THREE.Quaternion(); this.nz = 0; this.rip = 0; this.fp = new FirstPerson(this);
   }
   /** Seat the flames on the nozzles of whichever suit is worn. */
   _mount() {
@@ -46,11 +48,20 @@ export class Player {
   handPos(s) { return this.rig.j['wrist' + s].localToWorld(V(this.rig.anchors.hand[0] * (s === 'L' ? 1 : -1), this.rig.anchors.hand[1], this.rig.anchors.hand[2])); }
   aimDir(o = V()) { const c = Math.cos(this.pitch); return o.set(Math.sin(this.yaw) * c, Math.sin(this.pitch), Math.cos(this.yaw) * c); }
   alt() { return this.pos.y - FEET - Math.max(this.col.ground(this.pos.x, this.pos.z, this.pos.y), waterAt(this.pos.x, this.pos.z)); }
-  teleport(p, yaw = this.yaw, mode = 'ground') { this.dropSentry(); this.openK = this.openT = this.faceK = this.faceT = 0; this.rig.setOpen(0); this.pos.copy(p); this.vel.set(0, 0, 0); this.yaw = this.bodyYaw = yaw; this.pitch = 0; this.dir.set(Math.sin(yaw), 0, Math.cos(yaw)); this.mode = mode; this.landT = 0; this.rollT = 0; this.rush = null; for (const k in this.tr) for (const t of this.tr[k]) t.clear(); this.cam.sv.set(0, 0, 0); }
+  teleport(p, yaw = this.yaw, mode = 'ground') { this.endSwap(); this.dropSentry(); this.openK = this.openT = this.faceK = this.faceT = 0; this.rig.setOpen(0); this.pos.copy(p); this.vel.set(0, 0, 0); this.yaw = this.bodyYaw = yaw; this.pitch = 0; this.dir.set(Math.sin(yaw), 0, Math.cos(yaw)); this.mode = mode; this.landT = 0; this.rollT = 0; this.rush = null; for (const k in this.tr) for (const t of this.tr[k]) t.clear(); this.cam.sv.set(0, 0, 0); }
+
+  /** Finish or cancel a change at once (menus, respawns). */
+  endSwap() { if (this.leaver) { this._free(this.leaver.o); this.leaver = null; } const s = this.swap; if (!s) return; this.swap = null; this._free(s.in); if (s.off) { this.rig.dropBoots(); if (this.rig.mmat) this.rig.mmat.userData.u.uFrom.value.set(0, 0, 0); this.rig.setAssembly(1); this.applyStats(); } this.openK = this.openT = 0; }
 
   // ---------------------------------------------------------------- state
   startFly(kick = 34) {
-    this.anim.play('launch', { speed: this.mode === 'ground' ? 1 : 1.3 }); this.mode = 'fly'; const a = this.aimDir(); if (a.y < .12 && this.alt() < 4) { a.y = .30; a.normalize(); } this.dir.copy(a); this.vel.addScaledVector(a, kick); this.cam.kick = 1; this.cam.shake(.34); this.snd.play('ignite', this.pos); this.snd.play('whoosh', this.pos); this.thrustPulse = 1; if (this.alt() < 6) { this.fx.dust(this.feet(), 1.5, 14, 11); this.fx.ring(this.feet(), 7, UP, [.5, .7, 1], .5); }
+    this.anim.play('launch', { speed: this.mode === 'ground' ? 1 : 1.3 }); this.mode = 'fly'; const a = this.aimDir(); if (a.y < .12 && this.alt() < 4) { a.y = .30; a.normalize(); } this.dir.copy(a); this.vel.addScaledVector(a, kick); this.burst(1); this.thrustPulse = 1; if (this.alt() < 6) { this.fx.dust(this.feet(), 1.5, 14, 11); this.fx.ring(this.feet(), 7, UP, [.5, .7, 1], .5); }
+  }
+  /** Ignition: a hard flash in the suit's own flame colour, a shove on the camera and a crack of noise. */
+  burst(k = 1) {
+    this.burstT = this.g.time; const c = this.rig.glow, w = c.r > c.b, core = w ? [5, 3.2, 2.2] : [2.6, 4, 5.6], halo = w ? [3.4, .55, .30] : [.35, 1.15, 3.2], b = V().copy(this.rig.j.chest.getWorldPosition(V())).addScaledVector(this.vel, .012), back = V().copy(this.vel); if (back.lengthSq() < 1) back.set(0, 1, 0); back.normalize().multiplyScalar(-1);
+    const fp = this.fp.on ? .25 : 1; const mv = V().copy(this.vel); this.fx.glow(b, 1.5 * k * fp, core, .14, 1, mv); this.fx.glow(b, 5 * k * fp, halo, .40, .35, mv); this.fx.star(b, 1.7 * k * fp, core, .20, mv); this.fx.star(b, 2.9 * k * fp, halo, .32, mv); this.fx.sparks(b, 26, 30, w ? [5, 1.6, .5] : [1.6, 3, 5], back, V().copy(this.vel).multiplyScalar(.75), .045); this.fx.ring(b, 9 * k, back, w ? [2.4, .8, .5] : [.6, 1.2, 2.4], .38); this.fx.smoke(b, 5, 1.6, w ? [.55, .42, .44] : [.5, .55, .62], 1.0, V().copy(this.vel).multiplyScalar(.25), 5); this.fx.light(b, w ? [1, .35, .18] : [.4, .7, 1], 420 * k, .34, 46);
+    const f = this.g.pipe.fx; f.tint.set(w ? .95 : .22, w ? .16 : .45, w ? .14 : 1); f.tintK = Math.max(f.tintK, .42 * k * (this.fp.on ? .5 : 1)); this.cam.kick = 1.25 * k; this.cam.shake(.42 * k); this.snd.play('burst', null, k);
   }
   ignite() { this.anim.play('launch', { speed: 1.25 }); this.mode = 'hover'; this.vel.y = Math.max(this.vel.y, 5.5); this.snd.play('ignite', this.pos); this.snd.play('servo', this.pos); this.cam.shake(.16); this.thrustPulse = .7; if (this.alt() < 5) this.fx.dust(this.feet(), 1, 10, 8); }
   dodge(d) { if (this.rollT > 0 || !this.suit || this.energy < 5) return; this.rollT = .62; this.rollDir = d; this.anim.play('dodge'); this.energy -= 5; this.iframes = .5; const r = V(-Math.cos(this.yaw), 0, Math.sin(this.yaw)); this.vel.addScaledVector(r, d * (this.mode === 'ground' ? 15 : 34)); if (this.mode === 'ground') { this.vel.y = 4; this.mode = 'air'; } this.snd.play('whoosh', this.pos); this.snd.play('servo', this.pos); this.g.combat?.breakLocks(this); }
@@ -70,7 +81,7 @@ export class Player {
   setShield(v) { if (v === this.shield) return; if (v && (this.energy < 12 || !this.suit)) { this.snd.play('empty'); return; } this.shield = v; if (v) this.snd.play('shieldOn', this.pos); }
   /** V key: call the armour to the pilot, or step out of it on the ground. */
   summon() {
-    if (this.asm) return; const ground = this.mode === 'ground', sculpted = !!this.rig.design.model && MODELS[this.g.design().model]?.state === 'ready';
+    if (this.asm || this.swap) return; const ground = this.mode === 'ground', sculpted = !!this.rig.design.model && MODELS[this.g.design().model]?.state === 'ready';
     if (!this.suit) {
       if (ground && sculpted) { // the empty suit flies in, opens up, and closes round the pilot
         const d = this.g.design(); if (this.sentry && (this.sentry.design !== d || this.sentry.pos.distanceTo(this.pos) > 700)) this.dropSentry();
@@ -103,7 +114,7 @@ export class Player {
 
     if (this.mode === 'ground') {
       const top = this.suit ? (shift ? 17 : 7.6) : (shift ? 6.5 : 3.4), k = locked ? 0 : 1; if (this.asm?.exit && this.asm.left) { wish.set(Math.sin(this.bodyYaw), 0, Math.cos(this.bodyYaw)).multiplyScalar(1.7 / top); } const tv = wish.multiplyScalar(top * k); this.vel.x = damp(this.vel.x, tv.x, tv.lengthSq() ? 9 : 12, dt); this.vel.z = damp(this.vel.z, tv.z, tv.lengthSq() ? 9 : 12, dt); this.vel.y = 0;
-      this.pos.addScaledVector(this.vel, dt); const n = V(); this.pos.y -= .3; col.sphere(this.pos, .42, n); this.pos.y += .3; const g = col.ground(this.pos.x, this.pos.z, this.pos.y - FEET, .65), w = waterAt(this.pos.x, this.pos.z);
+      this.pos.addScaledVector(this.vel, dt); const n = V(); this.pos.y -= .3; col.sphere(this.pos, .5, n); this.pos.y += .3; const g = col.ground(this.pos.x, this.pos.z, this.pos.y - FEET, .65), w = waterAt(this.pos.x, this.pos.z);
       if (g < this.pos.y - FEET - .9) { this.mode = 'air'; this.airT = 0; } else this.pos.y = damp(this.pos.y, g + FEET, 22, dt);
       if (g < w - .9 && this.suit) { this.pos.y = w + FEET; this.ignite(); }
       if (ctl && !locked && inp.pressed('Space')) { this.anim.play('jump'); this.vel.y = this.suit ? 9.5 : 5.2; this.mode = 'air'; this.airT = 0; snd.play(this.suit ? 'servo' : 'tick', this.pos); }
@@ -124,7 +135,7 @@ export class Player {
     if (this.pos.y > 5600) this.vel.y -= (this.pos.y - 5600) * .12 * dt * 10;
     // near-ground pull-out bonus
     const a = this.altNow = this.alt(); if (this.mode === 'fly' && this.vel.y < -70) this.diveV = Math.max(this.diveV, -this.vel.y); if (this.diveV > 0 && this.vel.y > -8) { if (a < 16 && this.mode === 'fly') this.g.style('LAST-SECOND PULL-UP', Math.round(20 + this.diveV * .3)); this.diveV = 0; }
-    this._assembly(dt); this._visual(dt, inp, ctl);
+    this._assembly(dt); this._swap(dt); this._visual(dt, inp, ctl);
   }
 
   _fly(dt, f, r, up, down, boost) {
@@ -134,11 +145,12 @@ export class Player {
     const ang = this.dir.angleTo(tgt), w = lerp(3.5, 1.35, smooth(50, 430, sp)) * this.turnK * (this.brake > .3 ? 1.35 : 1); if (ang > 1e-4) { const st = Math.min(ang, Math.min(w, ang * 5.2) * dt), ax = V().crossVectors(this.dir, tgt); if (ax.lengthSq() < 1e-8) ax.copy(UP); this.dir.applyAxisAngle(ax.normalize(), st).normalize(); }
     const err = wrapPi(Math.atan2(tgt.x, tgt.z) - Math.atan2(this.dir.x, this.dir.z)) * Math.sqrt(Math.max(0, 1 - this.dir.y * this.dir.y)); this.bank = damp(this.bank, clamp(-err * 2.5 + r * .5, -1.3, 1.3), 5, dt); this.pitchRate = damp(this.pitchRate || 0, clamp((tgt.y - this.dir.y) * 2.2, -1, 1), 5, dt);
     let v = this.vel.dot(this.dir); const slip = V().copy(this.vel).addScaledVector(this.dir, -v); const brake = f < 0;
-    if (boost && !brake) { this.boosting = true; v += (108 * Math.max(0, 1 - v / this.vBoost) + 10) * dt; if (v > this.vBoost) v = damp(v, this.vBoost, .5, dt); }
+    if (boost && !brake) { this.boosting = true; if (!this.wasBoost && this.g.time - (this.burstT ?? -9) > 1.1) this.burst(.8); v += (108 * Math.max(0, 1 - v / this.vBoost) + 10) * dt; if (v > this.vBoost) v = damp(v, this.vBoost, .5, dt); }
     else { const t = brake ? 0 : f > 0 ? this.vCruise : 46; if (brake) v -= Math.min(v, (70 + v * .55) * dt); else if (v < t) v += Math.min(t - v, 58 * dt); else v = damp(v, t, f > 0 ? .28 : .42, dt); }
     v -= this.dir.y * (this.dir.y < 0 ? 26 : 13) * dt; v = Math.max(0, v);
     // sideways momentum bleeds off, so hard turns drift before they bite
     const bleed = Math.exp(-lerp(4.2, 2.5, smooth(80, 420, sp)) * dt), s2 = slip.lengthSq(); v = Math.sqrt(v * v + s2 * (1 - bleed * bleed) * .8); slip.multiplyScalar(bleed); this.vel.copy(this.dir).multiplyScalar(v).add(slip); this.brake = damp(this.brake, brake ? 1 : 0, 7, dt);
+    this.wasBoost = this.boosting;
     // Mach transition
     if (!this.sonic && v > MACH) { this.sonic = true; this._boom(); } else if (this.sonic && v < MACH * .93) this.sonic = false;
     if (v < 13 && f <= 0 && !boost) { this.mode = 'hover'; this.snd.play('servo', this.pos); return; } this._move(dt);
@@ -152,7 +164,7 @@ export class Player {
     if (want > .3 && Math.hypot(this.pos.x - px, this.pos.y - py, this.pos.z - pz) < want * .04) { if ((this.wedge = (this.wedge || 0) + dt) > .35) { this.wedge = 0; const top = this.col.ground(this.pos.x, this.pos.z); if (top > this.pos.y - 1.2) this.pos.y = top + FEET + .3; this.vel.multiplyScalar(.2); if (this.mode === 'fly') this.mode = 'hover'; } } else this.wedge = 0;
   }
   _step(dt) {
-    const n = Math.min(12, Math.max(1, Math.ceil(this.vel.length() * dt / 1.6))), h = dt / n, rad = this.flyW > .5 ? .62 : .5;
+    const n = Math.min(12, Math.max(1, Math.ceil(this.vel.length() * dt / 1.6))), h = dt / n, rad = .8;
     for (let i = 0; i < n; i++) {
       const p = this.pos; p.addScaledVector(this.vel, h); const nn = V(); let hit = this.col.sphere(p, rad, nn), feetY = p.y - FEET, g = height(p.x, p.z); const w = waterAt(p.x, p.z), upright = this.mode !== 'fly';
       // building tops count as floor
@@ -176,7 +188,7 @@ export class Player {
   }
 
   /** Number keys 1-6. Moving, shooting or taking a hit cuts an emote short. */
-  _emotes(inp, moving) {
+  _emotes(inp, moving) { if (this.swap) return;
     const cb = this.g.combat, busy = this.mode === 'fly' || this.mode === 'slam' || this.landT > .1 || (cb && cb.firing > 0);
     EMOTES.forEach((n, i) => { if (inp.pressed('Digit' + (i + 1)) && !busy && !moving) { this.anim.play(n); this.g.hud.toast(n.toUpperCase()); this.snd.play('servo', this.pos); } }); if ((moving && this.mode === 'ground') || busy) this.anim.halt('emote');
   }
@@ -189,6 +201,32 @@ export class Player {
     if (a.t >= 1) { this.asm = null; this.suit = true; this.armor = Math.max(this.armor, this.maxArmor * (this.mode === 'ground' ? 1 : .6)); this.energy = this.maxEnergy; this.snd.play('boot'); this.g.say('Armour online.', true); this.fx.light(this.pos, [.4, .7, 1], 700, .5, 30); this.fx.sphere(this.pos, 5, [.5, .9, 1.6], .5); if (this.mode === 'air') { this.mode = 'hover'; this.vel.multiplyScalar(.35); this.thrustPulse = 1.4; this.snd.play('ignite', this.pos); } this.g.missions?.event('summon'); }
   }
 
+  // ---------------------------------------------------------------- mid-air change
+  /** Ghost suits are pooled per design, so a change never builds a rig in flight. */
+  _ghost(d, cols) { const P = this.pool || (this.pool = {}), l = P[d.id] || (P[d.id] = []); let s = l.find(q => !q.busy); if (!s) l.push(s = new Sentry(this.g, d, cols)); s.busy = true; s.rig.setCols(cols); s.rig.mat.userData.u.uPart.value = 0; s.rig.setEnv(this.rig.env); return s; }
+  _free(s) { s.busy = false; s.root.visible = false; }
+  /** The worn suit opens and flies off by itself; the boots keep burning until the new pair locks over them. */
+  startSwap(d) {
+    this.setShield(false); this.faceT = this.faceK = 0; this.rush = null; this.anim.halt(); const s = this.swap = { t: 0, to: d, from: this.g.design(), n: 0, bare: false, in: this._ghost(d, this.g.save.cols[d.id] || d.cols) }; s.in.root.visible = false; for (const n of JOINTS) s.in.rig.j[n].quaternion.identity(); s.v0 = this.armor / this.maxArmor; this.snd.play('servo', this.pos); if (this.mode === 'slam') this.mode = 'hover';
+  }
+  _swap(dt) {
+    const s = this.swap, g = this.g; if (this.leaver) this._leave(dt); if (!s) return; s.t += dt; const t = s.t, fp = this.fp.on, F = V(Math.sin(this.yaw), 0, Math.cos(this.yaw)), R = V(-F.z, 0, F.x), D = this.mode === 'fly' ? this.dir : F; this.iframes = Math.max(this.iframes, .15); this.noBoost = Math.max(this.noBoost, .12);
+    // 1. the new suit closes in while the old one unlocks
+    if (!s.burst) { const k = easeOut(t / .86), a = fp ? V().addScaledVector(R, 16).addScaledVector(UP, 5).addScaledVector(D, 46) : V().addScaledVector(R, 15).addScaledVector(UP, 10).addScaledVector(D, -62), b = fp ? V().addScaledVector(R, .75).addScaledVector(UP, .25).addScaledVector(D, 2.7) : V().addScaledVector(R, 2.1).addScaledVector(UP, 1.0).addScaledVector(D, -.4); s.at = V().copy(this.pos).add(a.lerp(b, k)); s.in.glide(dt, s.at, this.root.quaternion, 1.1 - k * .4, 0); if (Math.random() < .8) this.fx.add.spawn(0, V().copy(s.at).addScaledVector(D, -.6), V().copy(this.vel).multiplyScalar(.6), .25, .7, .1, .5, 1.3, 3, .6); }
+    if (!s.off) { this.openK = this.openT = smooth(.06, .40, t); this._clank(this.openK); if (t > .42) { // 2. it leaves
+      s.off = 1; const o = this._ghost(s.from, this.rig.cols); o.copy(this.rig, this.pos, this.bodyYaw); o.rig.mat.userData.u.uPart.value = 2; this.leaver = { o, t: 0, v: V().copy(this.vel), p: V().copy(this.root.position), q: this.root.quaternion.clone(), F: F.clone(), R: R.clone() }; g.jarvis.park(s.from.id, s.v0);
+      this.rig.holdBoots(); g.save.design = s.to.id; this.rig.asm = 0; this.rig.setDesign(s.to, g.suitCols()); this.openK = this.openT = 0; s.bare = true; this.snd.play('clank', this.pos, 1.2); this.snd.play('whoosh', this.pos, 1.2); this.fx.sparks(this.pos, 18, 9, [1.4, 2.4, 4], null, this.vel); this.fx.sphere(this.pos, 3, [.5, .9, 1.6], .3); this.cam.shake(.16); } }
+    // 3. it bursts into plates that stream across and lock from the boots up
+    if (s.off && t > .86) { if (!s.burst) { s.burst = 1; this._free(s.in); const d = V().copy(s.at).sub(this.pos).normalize().applyQuaternion(this._q.copy(this.root.quaternion).invert()); this.rig.mmat.userData.u.uFrom.value.copy(d); this.fx.star(s.at, .9, [1.2, 2.2, 4], .22, V().copy(this.vel)); this.fx.sparks(s.at, 26, 12, [1.4, 2.6, 5], null, this.vel); this.snd.play('servo', this.pos); this.snd.play('whoosh', this.pos); }
+      const k = Math.min(1, (t - .86) / 1.02), n = this.rig.setAssembly(k, 3.4); if (n > s.n) { if (n - s.n > 1 || n % 2) { this.snd.play('clank', this.pos, .7); this.fx.sparks(V().copy(this.pos).addScaledVector(UP, lerp(-.9, .7, k)), 3, 4, [1, 2, 4], null, this.vel); this.cam.shake(.035); } s.n = n; } if (k > .26 && this.rig.old) { this.rig.dropBoots(); this.thrustPulse = .5; } if (k > .84) s.bare = false;
+      if (k >= 1) { this.rig.dropBoots(); this.rig.mmat.userData.u.uFrom.value.set(0, 0, 0); this.applyStats(); this.armor = this.maxArmor * Math.max(.35, g.jarvis.health(s.to.id)); this.swap = null; this.faceK = this.rig.M ? 1 : 0; this.faceT = 0; this.snd.play('boot'); this.snd.play('clank', this.pos, 1.3); this.fx.light(this.pos, [.4, .7, 1], 260, .4, 24); this.fx.sphere(this.pos, 4.5, [.5, .9, 1.6], .45); const rn = this.mode === 'fly' ? V().copy(this.dir) : UP; this.fx.ring(this.pos, 7, rn, [.6, 1.1, 2.2], .4); this.thrustPulse = 1; this.cam.kick = .5; g.pipe.fx.tint.set(.3, .6, 1); g.pipe.fx.tintK = .16; g.say(s.to.name + ' online.', true); g.persist(); g.wing?.on && Math.random() < .5 && g.later(1.8, () => g.wing.talk('swap', 30)); g.missions?.event('swap'); } }
+  }
+  /** The empty suit closes its plates, lights its back jets and peels away for home. */
+  _leave(dt) {
+    const L = this.leaver, o = L.o; L.t += dt; const t = L.t, up = smooth(.25, .8, t); if (L.p.distanceTo(this.pos) > 320 || t > 4.5) { this._free(o); this.leaver = null; return; }
+    const ac = V().addScaledVector(L.R, -26 - 60 * up).addScaledVector(UP, 16 + 70 * up).addScaledVector(L.F, -34 + 20 * up); L.v.addScaledVector(ac, dt); L.v.multiplyScalar(1 - .25 * dt); L.p.addScaledVector(L.v, dt); const gy = height(L.p.x, L.p.z) + 2; if (L.p.y < gy) { L.p.y = gy; L.v.y = Math.abs(L.v.y); }
+    const d = V().copy(L.v).normalize(), yaw = Math.atan2(d.x, d.z), q = this._q.setFromEuler((this._e || (this._e = new THREE.Euler())).set(-Math.asin(clamp(d.y, -1, 1)) + 1.0, yaw, -.7 * smooth(.3, .9, t) * (1 - smooth(1.4, 2.2, t)), 'YXZ')); L.q.slerp(q, 1 - Math.exp(-3.4 * smooth(.1, .7, t) * dt)); o.glide(dt, L.p, L.q, smooth(.28, .5, t) * 1.15, 1 - smooth(.10, .62, t)); if (t > .3 && !L.lit) { L.lit = 1; this.snd.play('ignite', L.p); this.fx.glow(L.p, 2.2, [.6, 1.4, 3], .2, .8, L.v); }
+  }
   /** Leave an empty copy of the worn suit where the player stands. */
   parkSentry() { this.dropSentry(); const s = this.sentry = new Sentry(this.g, this.rig.design, this.rig.cols); s.copy(this.rig, this.pos, this.bodyYaw); s.update(0); return s; }
   dropSentry() { this.sentry?.dispose(); this.sentry = null; }
@@ -224,30 +262,31 @@ export class Player {
     // heading
     const aiming = this.aimT > .3 || (cb && cb.firing > 0) || this.asmFace, mv = Math.hypot(this.vel.x, this.vel.z); let want = this.bodyYaw; if (fly) want = Math.atan2(this.dir.x, this.dir.z); else if (hov || aiming) want = this.yaw; else if (mv > .6 && mode !== 'slam') want = Math.atan2(this.vel.x, this.vel.z); this.bodyYaw = wrapPi(this.bodyYaw + wrapPi(want - this.bodyYaw) * (1 - Math.exp(-(fly ? 16 : 10) * dt))); this.bodyPitch = damp(this.bodyPitch, fly ? Math.asin(clamp(this.dir.y, -1, 1)) : 0, fly ? 14 : 5, dt);
     const loc = V().copy(this.vel).applyAxisAngle(UP, -this.bodyYaw); let lean = 0, sway = 0;
-    if (fly) lean = lerp(1.05, 1.50, smooth(30, 130, S)) - this.brake * 1.55; else if (hov) { lean = clamp(loc.z * .016, -.45, .85); sway = clamp(-loc.x * .014, -.5, .5); } else if (gr) { lean = clamp(mv * .016, 0, .24); } else if (mode === 'slam') lean = .25;
-    this.lean = damp(this.lean, lean, 6.5, dt); this.sway = damp(this.sway, sway, 5, dt); let roll = this.bank * 1.0 * this.flyW + this.sway; if (this.rollT > 0) { this.rollT = Math.max(0, this.rollT - dt); roll += this.rollDir * TAU * easeInOut(1 - this.rollT / .62); }
+    if (fly) lean = lerp(.80, 1.24, smooth(60, 340, S)) - this.brake * 1.30; else if (hov) { lean = clamp(loc.z * .016, -.45, .85); sway = clamp(-loc.x * .014, -.5, .5); } else if (gr) { lean = clamp(mv * .016, 0, .24); } else if (mode === 'slam') lean = .25;
+    this.lean = damp(this.lean, lean, 6.5, dt); this.sway = damp(this.sway, sway, 5, dt); let roll = this.bank * 1.12 * this.flyW + this.sway; if (this.rollT > 0) { this.rollT = Math.max(0, this.rollT - dt); roll += this.rollDir * TAU * easeInOut(1 - this.rollT / .62); }
     const q = this._q, e = this._e || (this._e = new THREE.Euler()); this.root.quaternion.setFromEuler(e.set(-this.bodyPitch, this.bodyYaw, 0, 'YXZ')); this.root.quaternion.multiply(q.setFromEuler(e.set(0, 0, roll))); this.root.quaternion.multiply(q.setFromEuler(e.set(this.lean, 0, 0)));
     this.landK = damp(this.landK, this.landT > .3 ? 1 : 0, this.landT > .3 ? 30 : 5, dt); this.root.position.copy(this.pos); this.root.position.y += (this.anim.bob || 0) * (gr ? 1 : 0) - this.landK * .50 * 0;
     // pose layers
-    const boostW = this.boosting ? smooth(110, 260, S) : 0, land = this.landK; const base = { idle: gr ? 1 - land : 0, land: gr ? land : 0, hover: hov ? 1 : mode === 'air' && this.suit ? .55 : 0, idle2: 0, fly: fly ? (1 - boostW) * (1 - this.brake) : 0, boost: fly ? boostW * (1 - this.brake) : 0, brake: fly ? this.brake : hov ? clamp(-loc.z * .02) : 0, slam: mode === 'slam' ? 1 : 0, fall: mode === 'air' ? (this.suit ? .45 : 1) : 0 }; delete base.idle2; if (this.posing) { for (const k in base) base[k] = 0; base[this.posing] = 1; }
+    const boostW = this.boosting ? smooth(110, 260, S) : 0, land = this.landK; const base = { idle: gr ? 1 - land : 0, land: gr ? land : 0, hover: hov ? 1 : mode === 'air' && this.suit ? .55 : 0, idle2: 0, fly: fly ? (1 - boostW) * (1 - this.brake) : 0, boost: fly ? boostW * (1 - this.brake) : 0, brake: fly ? this.brake : hov ? clamp(-loc.z * .02) : 0, slam: mode === 'slam' ? 1 : 0, fall: mode === 'air' ? (this.suit ? .45 : 1) : 0 }; delete base.idle2; if (this.swap) { const w = smooth(0, .15, this.swap.t) * (1 - smooth(1.75, 2, this.swap.t)); for (const k in base) base[k] *= 1 - w * .8; base.suitup = w; } if (this.posing) { for (const k in base) base[k] = 0; base[this.posing] = 1; }
+    { const ac = V().copy(this.vel).sub(this._pv || (this._pv = V())).divideScalar(Math.max(dt, .001)); this._pv.copy(this.vel); if (ac.length() > 160) ac.setLength(160); ac.applyQuaternion(this._q.copy(this.root.quaternion).invert()); const T = this.trail || (this.trail = V()), D = this.trailV || (this.trailV = V()), h = Math.min(dt, .033); D.x += ((ac.x * .016 - T.x) * 60 - D.x * 7.5) * h; D.z += ((ac.z * .010 - T.z) * 60 - D.z * 7.5) * h; T.x = clamp(T.x + D.x * h, -1.2, 1.2); T.z = clamp(T.z + D.z * h, -1.2, 1.2); }
     const a = this.aimDir(), look = [wrapPi(this.yaw - this.bodyYaw), fly ? 0 : this.pitch]; if (this.lookLock) look[0] = look[1] = 0;
-    this.anim.update(dt, { base, run: gr ? smooth(.4, 2, mv) * (1 - land) : 0, speed: gr ? mv : S, bank: this.bank, aimL: this.suit && cb ? cb.armL : 0, aimR: this.suit && cb ? cb.armR : 0, aimDir: cb?.aimPoint ? V().copy(cb.aimPoint).sub(this.pos).addScaledVector(UP, -.4).normalize() : a, cannon: cb ? cb.cannonPose : 0, rush: this.rush ? 1 : 0, carry: this.carryK = damp(this.carryK || 0, this.g.missions?.civs?.some(c => c.st === 'held') ? 1 : 0, 8, dt), pod: cb ? cb.pod : 0, thrust: this.thrust, brake: this.brake, pitchRate: this.pitchRate, look, grounded: gr, fidget: !!this.posing && this.g.state === 'title', shiver: this.boosting ? .012 + boostW * .010 : 0, rate: land > .5 || mode === 'slam' ? 20 : 10 });
+    this.anim.update(dt, { base, run: gr ? smooth(.4, 2, mv) * (1 - land) : 0, speed: gr ? mv : S, bank: this.bank, trail: this.trail, fly: this.flyW, aimL: this.suit && cb ? cb.armL : 0, aimR: this.suit && cb ? cb.armR : 0, aimDir: cb?.aimPoint ? V().copy(cb.aimPoint).sub(this.pos).addScaledVector(UP, -.4).normalize() : a, cannon: cb ? cb.cannonPose : 0, rush: this.rush ? 1 : 0, carry: this.carryK = damp(this.carryK || 0, this.g.missions?.civs?.some(c => c.st === 'held') ? 1 : 0, 8, dt), pod: cb ? cb.pod : 0, thrust: this.thrust, brake: this.brake, pitchRate: this.pitchRate, look, grounded: gr, fidget: !!this.posing && this.g.state === 'title', shiver: this.boosting ? .012 + boostW * .010 : 0, rate: land > .5 || mode === 'slam' ? 20 : 10 });
     this.root.position.y += this.anim.root[0]; this.root.updateWorldMatrix(true, true);
     // plant the lower foot on the ground, whatever the pose
-    if (gr || (this.plantK || 0) > .01) { this.plantK = damp(this.plantK || 0, gr ? 1 : 0, gr ? 24 : 12, dt); const B = rig.anchors.boots, bt = this.suit || this.asm ? B : [[0, -.098, -.05], [0, -.098, .07]]; let lo = 1e9; for (const s of ['L', 'R']) for (const b of bt) lo = Math.min(lo, V(b[0], b[1], b[2]).applyMatrix4(j['ankle' + s].matrixWorld).y); const off = this.pos.y - FEET + .012 - lo, lift = (this.anim.bob || 0) * .6; this.root.position.y += clamp(off + lift + this.anim.root[0], -1, .5) * this.plantK - (this.anim.bob || 0) * this.plantK; }
-    this.root.updateWorldMatrix(true, true);
+    if (gr || (this.plantK || 0) > .01) { this.plantK = damp(this.plantK || 0, gr ? 1 : 0, gr ? 45 : 12, dt); const fy = this.pos.y - FEET + .006; let off; if (this.suit && !this.asm) off = plant(rig, fy, this.landK > .05 || this.anim.playing('kneel') || this.anim.playing('touchdown')) + Math.max(0, this.anim.root[0]) - this.anim.root[0]; else { let lo = 1e9; for (const s of ['L', 'R']) for (const b of [[0, -.098, -.05], [0, -.098, .07]]) lo = Math.min(lo, V(b[0], b[1], b[2]).applyMatrix4(j['ankle' + s].matrixWorld).y); off = fy + .006 - lo; } const lift = (this.anim.bob || 0) * .6; this.root.position.y += clamp(off + lift + this.anim.root[0], -1, .5) * this.plantK - (this.anim.bob || 0) * this.plantK; }
+    this.root.updateWorldMatrix(true, true); const fp = this.cam.w > .5 && !this.cam.cine; this.fp.update(dt, fp);
     // --- thrusters
     this.thrustPulse = damp(this.thrustPulse || 0, 0, 3, dt); let th = 0; if (this.suit) th = fly ? lerp(.55, 1.05, boostW) + (this.boosting ? .35 : 0) + (inp?.on('KeyW') ? .1 : 0) : hov ? .42 + clamp(this.vel.y * .012, -.2, .35) + mv * .004 : mode === 'slam' ? .9 : 0; if (this.thrustPulse > .05 && this.suit) th += this.thrustPulse * .6; if (this.brake > .2) th *= .6; this.thrust = damp(this.thrust, th, 9, dt); const T = this.thrust, L = this.flames, bl = fly ? .5 + boostW * 2.0 + (this.boosting ? .5 : 0) : .55;
-    L.boots.forEach((fl, i) => { fl.mesh.rotation.x = -this.anim.cur[i < 2 ? 'ankleL' : 'ankleR'][0] * this.flyW; fl.set(T * (i % 2 ? .85 : 1), (T * bl + .05) * (i % 2 ? .75 : 1)); }); const hk = hov || this.brake > .3 ? T * 1.1 : fly ? T * (1 - boostW * .25) : 0, al = cb ? cb.armL : 0, ar = cb ? cb.armR : 0; L.hands[0].set(hk * (1 - al) + this.brake * .5 * (1 - al), .10 + T * .42); L.hands[1].set(hk * (1 - ar) + this.brake * .5 * (1 - ar), .10 + T * .42); const bk = rig.anchors.backRot[0]; for (const x of L.back) { x.mesh.rotation.x = lerp(bk, .12, this.flyW); x.set(fly ? T : hov ? T * .6 : mode === 'slam' ? T : 0, .12 + T * (.45 + boostW * 1.1)); } for (const x of L.calf) x.set(fly ? T * (.4 + boostW * .8) : 0, .1 + T * .6 * (1 + boostW));
-    const lp = this.light; lp.position.copy(this.pos).addScaledVector(UP, fly ? -1.2 : -2.3); lp.intensity = (T * 17 + (this.suit ? .5 : 0)) * (1 + Math.sin(t * 60) * .05); lp.color.copy(rig.glow); const mu = rig.mat.userData.u; mu.uGlowI.value = (this.suit || this.asm ? 1 : 0) * (.9 + T * .25 + (cb ? cb.cannonGlow * 3 : 0)); mu.uDmg.value = damp(mu.uDmg.value, this.suit ? 1 - this.armor / this.maxArmor : 0, 3, dt); mu.uHeat.value = clamp(1 - this.lastHurt / 4); mu.uFill.value = lerp(.05, .16, G.uNight.value); if (rig.M) { rig.pmat.userData.u.uFill.value = mu.uFill.value; rig.showPods(this.anim.pod); }
+    L.boots.forEach((fl, i) => { fl.mesh.rotation.x = -this.anim.cur[i < 2 ? 'ankleL' : 'ankleR'][0] * this.flyW; fl.set(T * (i % 2 ? .85 : 1), (T * bl + .05) * (i % 2 ? .75 : 1)); }); const hk = hov || this.brake > .3 ? T * 1.1 : fly ? T * (1 - boostW * .25) : 0, al = cb ? cb.armL : 0, ar = cb ? cb.armR : 0; const bare = this.swap?.off && this.swap.t < 1.75; if (bare) L.hands[0].set(0, .1), L.hands[1].set(0, .1); else { L.hands[0].set(hk * (1 - al) + this.brake * .5 * (1 - al), .10 + T * .42); L.hands[1].set(hk * (1 - ar) + this.brake * .5 * (1 - ar), .10 + T * .42); } const bk = rig.anchors.backRot[0]; for (const x of L.back) { x.mesh.rotation.x = lerp(bk, .12, this.flyW); x.set(bare ? 0 : fly ? T : hov ? T * .6 : mode === 'slam' ? T : 0, .12 + T * (.45 + boostW * 1.1)); } for (const x of L.calf) x.set(fly && !bare ? T * (.4 + boostW * .8) : 0, .1 + T * .6 * (1 + boostW));
+    const lp = this.light; lp.position.copy(this.pos).addScaledVector(UP, fly ? -1.2 : -2.3); lp.intensity = (T * 17 + (this.suit ? .5 : 0)) * (1 + Math.sin(t * 60) * .05); lp.color.copy(rig.glow); const mu = rig.mat.userData.u; mu.uGlowI.value = (this.suit || this.asm ? 1 : 0) * (.9 + T * .25 + (cb ? cb.cannonGlow * 3 : 0)); if (mu.uJet) mu.uJet.value.w = (fly ? 1 : hov ? .5 : 0) * T * 2.6; mu.uDmg.value = damp(mu.uDmg.value, this.suit ? 1 - this.armor / this.maxArmor : 0, 3, dt); mu.uHeat.value = clamp(1 - this.lastHurt / 4); mu.uFill.value = lerp(.05, .16, G.uNight.value); if (rig.M) { rig.pmat.userData.u.uFill.value = mu.uFill.value; rig.showPods(this.anim.pod); }
     // --- trails
     const bL = j.ankleL.localToWorld(V(0, -.1, 0)), bR = j.ankleR.localToWorld(V(0, -.1, 0)), wL = j.wristL.localToWorld(V(0, -.1, 0)), wR = j.wristR.localToWorld(V(0, -.1, 0)); const cT = fly && this.suit ? smooth(60, 260, S) * .55 : 0, ct = fly ? Math.max(smooth(900, 1700, this.pos.y) * smooth(60, 140, S), smooth(300, 350, S) * .8, this.boosting ? .22 : 0) * .55 : 0, hard = fly ? clamp(Math.abs(this.bank) - .35) * smooth(90, 220, S) + smooth(.5, 1, Math.abs(this.pitchRate || 0)) * smooth(120, 260, S) : 0;
     [bL, bR].forEach((p, i) => { this.tr.e[i].push(p, cT, dt); this.tr.c[i].push(p, ct, dt); }); [wL, wR].forEach((p, i) => this.tr.w[i].push(p, clamp(hard) * .7, dt)); const gc = rig.glow; for (const x of this.tr.e) x.m.uniforms.uC.value.set(gc.r * 2.2 + .15, gc.g * 2.2 + .15, gc.b * 2.2 + .15);
     // --- vapour cone around Mach 1
     const near = fly ? smooth(292, 335, S) * (1 - smooth(352, 395, S)) * (this.boosting ? 1 : .4) : 0; this.coneA = Math.max(damp(this.coneA, 0, 1.6, dt), near * .75); this.cone.visible = this.coneA > .02; if (this.cone.visible) { this.cone.position.copy(this.pos); this.cone.quaternion.setFromUnitVectors(UP, V().copy(this.vel).normalize()); this.cone.scale.setScalar(.75 + this.coneA * .55); this.cone.material.uniforms.uA.value = this.coneA; }
     // --- shield
-    this.shK = damp(this.shK, this.shield ? 1 : 0, 9, dt); this.shMesh.visible = this.shK > .02; this.shMesh.position.copy(this.pos); this.shMesh.quaternion.copy(this.root.quaternion); this.shm.uniforms.uK.value = this.shK; this.shMesh.scale.setScalar(.7 + this.shK * .3); this.shm.uniforms.uHitA.value = Math.max(0, this.shm.uniforms.uHitA.value - dt * 1.7);
-    this._surface(dt, S, T); this.hitFlash = Math.max(0, (this.hitFlash || 0) - dt * 2.4); const fp = this.cam.w > .5 && !this.cam.cine; rig.setOpen(this.openK || 0, this.faceK || 0, this.suit ? clamp(this.brake * 1.1 + Math.abs(this.bank) * .35 * this.flyW + (this.boosting ? .30 + Math.sin(t * 37) * .04 : 0) + (hov ? .16 + Math.sin(t * 2.1) * .06 : 0) + (mode === 'slam' ? .5 : 0), 0, .6) : 0); rig.setView(fp, fp && fly && !(cb && (cb.armL > .1 || cb.armR > .1))); void ctl;
+    this.shK = damp(this.shK, this.shield ? 1 : 0, 9, dt); this.shMesh.visible = this.shK > .02; this.shMesh.position.copy(this.pos); this.shMesh.quaternion.copy(this.root.quaternion); this.shm.uniforms.uK.value = this.shK * (this.fp.on ? .38 : 1); this.shMesh.scale.setScalar(.7 + this.shK * .3); this.shm.uniforms.uHitA.value = Math.max(0, this.shm.uniforms.uHitA.value - dt * 1.7);
+    this._surface(dt, S, T); this.hitFlash = Math.max(0, (this.hitFlash || 0) - dt * 2.4); rig.setOpen(this.openK || 0, this.faceK || 0, this.suit ? clamp(this.brake * 1.1 + Math.abs(this.bank) * .35 * this.flyW + (this.boosting ? .30 + Math.sin(t * 37) * .04 : 0) + (hov ? .16 + Math.sin(t * 2.1) * .06 : 0) + (mode === 'slam' ? .5 : 0), 0, .6) : 0); rig.setView(fp, fp && (fly || this.fp.w > .5)); void ctl;
   }
   /** Ground and water interaction while low. */
   _surface(dt, S, T) {
