@@ -14,6 +14,14 @@ export const available = d => !d.model || MODELS[d.model]?.state !== 'missing';
 function image(f, srgb, aniso) {
   return new Promise((ok, no) => new THREE.TextureLoader().load(url(f), t => { const w = t.image.width; if (w > TEX.max) { const c = document.createElement('canvas'); c.width = TEX.max; c.height = t.image.height * TEX.max / w; const x = c.getContext('2d'); x.imageSmoothingQuality = 'high'; x.drawImage(t.image, 0, 0, c.width, c.height); t.image = c; } t.colorSpace = srgb ? THREE.SRGBColorSpace : THREE.NoColorSpace; t.anisotropy = aniso; ok(t); }, undefined, () => no(new Error('missing ' + f))));
 }
+/** Some source files pin finger pieces to the forearm; hang them on the hand so they follow a bent wrist. */
+function reseat(H, g) {
+  const P = g.attributes.position.array, I = g.attributes.skinIndex.array, W = g.attributes.skinWeight.array, B = n => H.bones.indexOf(n), J = H.joints; for (const s of ['L', 'R']) {
+    const el = B('elbow' + s), w = J['wrist' + s], a = J['fingA' + s], b = J['fingB' + s], hit = []; if (!w || !a || !b) continue; let deep = 0;
+    for (let i = 0; i < H.v; i++) { let e = 0; for (let k = 0; k < 4; k++) if (I[i * 4 + k] === el) e += W[i * 4 + k]; if (e > 90 && P[i * 3 + 1] < w[1] - .012) { hit.push(i); if (P[i * 3 + 1] < a[1] - .02) deep++; } } if (deep < 200) continue;
+    for (const i of hit) { const y = P[i * 3 + 1], t = (lo, hi) => clamp((hi - y) / (hi - lo)), set = (p, q, k) => { I[i * 4] = p; I[i * 4 + 1] = q; W[i * 4] = Math.round(255 * (1 - k)); W[i * 4 + 1] = 255 - W[i * 4]; W[i * 4 + 2] = W[i * 4 + 3] = 0; }; if (y > a[1] + .012) set(el, B('wrist' + s), t(w[1] - .035, w[1] - .010)); else if (y > b[1] + .012) set(B('wrist' + s), B('fingA' + s), t(a[1] - .010, a[1] + .012)); else set(B('fingA' + s), B('fingB' + s), t(b[1] - .010, b[1] + .012)); }
+  }
+}
 function parse(buf) {
   const dv = new DataView(buf); if (dv.getUint32(0, true) !== 0x53435241) throw new Error('bad suit file');
   const hl = dv.getUint32(4, true), H = JSON.parse(new TextDecoder().decode(new Uint8Array(buf, 8, hl))), at = 8 + hl;
@@ -22,7 +30,7 @@ function parse(buf) {
   g.setAttribute('position', xyz(arr('position'))); g.setAttribute('normal', new THREE.InterleavedBufferAttribute(new THREE.InterleavedBuffer(arr('normal'), 4), 3, 0, true));
   if (H.arrays.aC) { g.setAttribute('aC', xyz(arr('aC'), 1 / 8000)); g.setAttribute('aP', xyz(arr('aP'), Math.PI / 32767)); for (const n of ['aX', 'aS']) g.setAttribute(n, new THREE.BufferAttribute(arr(n), 4, true)); g.setAttribute('aO', new THREE.BufferAttribute(arr('aO'), 4, true)); }
   g.setAttribute('uv', new THREE.BufferAttribute(arr('uv'), 2, true)); g.setAttribute('skinIndex', new THREE.BufferAttribute(arr('skinIndex'), 4)); g.setAttribute('skinWeight', new THREE.BufferAttribute(arr('skinWeight'), 4, true));
-  g.setIndex(new THREE.BufferAttribute(arr('index'), 1));
+  g.setIndex(new THREE.BufferAttribute(arr('index'), 1)); reseat(H, g);
   // height below which every plate has locked at assembly time t: whatever the pilot has under it need not be drawn
   const N = 64, y0 = -1.05, y1 = 1.1, mx = new Float32Array(N); if (H.arrays.aC) { const C = g.attributes.aC.array, O = g.attributes.aO.array; for (let i = 0; i < H.v; i++) { if (C[i * 4 + 3] > .5 && C[i * 4 + 3] < 1.5) continue; const b = clamp(Math.floor((C[i * 4 + 1] - y0) / (y1 - y0) * N), 0, N - 1), o = O[i * 4] / 255; if (o > mx[b]) mx[b] = o; } for (let i = 1; i < N; i++) mx[i] = Math.max(mx[i], mx[i - 1]); }
   const cover = t => { let i = 0; while (i < N && mx[i] + .23 <= t) i++; return i ? y0 + (i - 2) / N * (y1 - y0) : -9; };

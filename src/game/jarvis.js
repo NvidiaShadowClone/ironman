@@ -1,7 +1,7 @@
 // Jarvis: calls a different plated suit to the pilot in mid-air, by key (J) or, if switched on, by voice.
 import { clamp, smooth } from '../util.js';
 import { DESIGNS } from '../player/suit.js';
-import { MODELS } from '../player/model.js';
+import { MODELS, loadModel } from '../player/model.js';
 
 const HEARD = /\b(jarvis|jervis|travis|service|jar vis|charvis)\b/i;
 const WORDS = { crimson7: /\b(seven|7)\b/, crimson3: /\b(three|3)\b/, gilded42: /\b(forty|42|gold|gilded)\b/, crimson7b: /\b(ordnance|heavy|artillery)\b/ };
@@ -24,7 +24,7 @@ export class Jarvis {
   }
   show() {
     const g = this.g, n = this._no(); if (n === 'busy') return; if (n === 'frame') { g.sound.play('empty'); g.hud.toast('NOT LINKED TO JARVIS', 'Mid-air changes need one of the red and gold suits'); g.say('That frame does not answer to me.', true); return; }
-    if (!this.suits().length) { g.sound.play('empty'); return; } this.open = true; this.t = 7; g.sound.play('lockdone'); g.say('Which suit?', true);
+    for (const d of DESIGNS) if (d.iron && !MODELS[d.model]) loadModel(d.model); if (!this.suits().length) { g.sound.play('empty'); g.hud.toast('SUITS STILL LOADING', 'Try again in a moment'); return; } this.open = true; this.t = 7; g.sound.play('lockdone'); g.say('Which suit?', true);
   }
   next() { const l = this.suits(), i = l.findIndex(d => d.id === this.g.save.design); return l.length ? l[(i + 1) % l.length].id : null; }
   call(id) {

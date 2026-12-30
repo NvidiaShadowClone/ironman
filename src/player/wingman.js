@@ -43,8 +43,8 @@ export class Wingman {
     this._brain(dt, P, far); if (this.mode === 'ground') this._walk(dt, P); else this._air(dt, P, far); this._guns(dt, P); this._pose(dt, P); if (P.suit && P.armor < P.maxArmor * .3 && P.lastHurt < 2) this.talk('hurt', 40);
   }
   _brain(dt, P, far) {
-    if ((this.think -= dt) > 0) return; this.think = .4; const g = this.g, cb = g.combat; if (this.tgt && (this.tgt.dead || this.tgt.untarget)) this.tgt = null; let best = null, bd = 1e9, seen = 0;
-    if (!this.gone && P.suit) for (const e of cb.enemies) { if (e.dead || e.untarget || e.armoured?.()) continue; const d = e.pos.distanceTo(P.pos); if (d < 1000) seen++; if (d > 1100) continue; const s = d * .6 + e.pos.distanceTo(this.pos) * .4 - (e === cb.focus ? 160 : 0) - (e === this.tgt ? 60 : 0); if (s < bd) { bd = s; best = e; } }
+    if ((this.think -= dt) > 0) return; this.think = .4; const g = this.g, cb = g.combat; if (this.tgt && (this.tgt.dead || this.tgt.untarget || far > 650)) this.tgt = null; let best = null, bd = 1e9, seen = 0;
+    if (!this.gone && P.suit) for (const e of cb.enemies) { if (e.dead || e.untarget || e.armoured?.()) continue; const d = e.pos.distanceTo(P.pos); if (d < 1000) seen++; if (d > (P.speed > 90 ? 420 : 800)) continue; const s = d * .6 + e.pos.distanceTo(this.pos) * .4 - (e === cb.focus ? 160 : 0) - (e === this.tgt ? 60 : 0); if (s < bd) { bd = s; best = e; } }
     if (seen && !this.seen) this.talk(best?.stat.boss ? 'boss' : 'sight', 18); this.seen = seen; this.tgt = this.orders === 'attack' ? best : best && best.pos.distanceTo(this.pos) < 320 ? best : null;
     if (this.tgt) { const c = Combat.c(this.tgt), d = V().copy(c).sub(this.pos), L = d.length(); this.los = !g.col.ray(this.pos, d.divideScalar(L || 1), Math.max(0, L - (this.tgt.r || 2) - 2), true); }
     // land with the pilot, take off with the pilot

@@ -31,7 +31,9 @@ You need a desktop browser with WebGL 2, a keyboard and a mouse.
 | V | Open the suit and step out, call it back, or resupply plating in the air |
 | B | Open or close the faceplate |
 | 1 to 6 | Gestures, on the ground |
-| C | Helmet view |
+| J, then 1 to 4 | Call Jarvis: another plated suit flies in and replaces the one you wear, also in mid-air |
+| N | Rook, your wingman: call in, attack, form up. Hold to send home |
+| C | First person / third person |
 | M | Map and missions |
 | Enter | Start the nearby mission |
 | P / Esc | Full screen / pause |
@@ -39,12 +41,16 @@ You need a desktop browser with WebGL 2, a keyboard and a mouse.
 ## What is in it
 
 - **World:** Meridian City with traffic and pedestrians, a suspension bridge, ocean and islands, a mountain range, a limestone jungle valley with waterfalls, natural arches and a river, a mountain lake, a carved canyon and four military sites. It has a day and night cycle and clear, cloudy, fog, rain and storm weather.
+- **Wingman:** Rook, an AI pilot in another suit, flies formation, lands beside you and fights your targets.
+- **Voice (optional, off by default):** say "Jarvis, next suit". The browser's own speech service receives the audio while this is on.
 - **Missions:** eleven, including training, two time trials, drone waves, a rooftop rescue, missile interception, a jet chase, two base assaults and two bosses.
 - **Suits:** two sculpted suits (red and gold) whose plates open so the pilot can step out, plus six code-built frames. Each has its own stats, a four-colour finish and five upgrade tracks. Progress saves in the browser.
 
 ## Performance
 
 Settings has Low, Medium, High and Ultra presets. "Adjust resolution to hold frame rate" is on by default and lowers the render resolution when the frame rate drops below 50. If it still runs slowly, switch off volumetric clouds first, and check that hardware acceleration is on in the browser.
+
+Hidden things are skipped before they are drawn: by view, behind hills and buildings (`src/cull.js`), and the pilot's body wherever closed armour covers it.
 
 ## Code
 

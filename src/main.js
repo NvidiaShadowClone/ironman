@@ -31,7 +31,7 @@ import { UI } from './game/ui.js';
 
 const KEY = 'arc.save.v1';
 const DEF_SET = { quality: 'high', auto: true, scale: 1, clouds: true, blur: 1, look: 'cinematic', shake: .8, view: 'third', fov: 72, frame: true, fps: false, cycle: true, weather: 'auto', difficulty: 'normal', patrols: true, sens: 1, invert: false, wing: true, mic: false, master: .8, sfx: .9, music: .55, voice: true };
-const DEF_SAVE = () => ({ started: false, credits: 0, design: 'strider', unlocked: ['strider', 'crimson7', 'crimson3', 'gilded42', 'crimson7b', 'vanguard'], cols: {}, up: { speed: 0, weapons: 0, armor: 0, energy: 0, missiles: 0 }, done: {}, best: {}, stats: {} });
+const DEF_SAVE = () => ({ started: false, credits: 0, design: 'crimson7', unlocked: ['strider', 'crimson7', 'crimson3', 'gilded42', 'crimson7b', 'vanguard'], cols: {}, up: { speed: 0, weapons: 0, armor: 0, energy: 0, missiles: 0 }, done: {}, best: {}, stats: {} });
 const params = new URLSearchParams(location.search);
 
 class Game {

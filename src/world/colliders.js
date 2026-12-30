@@ -36,7 +36,7 @@ export class Colliders {
           if (d2 >= r * r) continue;
           if (d2 > 1e-8) { const d = Math.sqrt(d2), k = (r - d) / d; p.x += dx * k; p.y += dy * k; p.z += dz * k; n.x += dx / d; n.y += dy / d; n.z += dz / d; }
           else { // centre is inside: leave through the nearest face
-            const e = [p.x - b.x0, b.x1 - p.x, p.y - b.y0, b.y1 - p.y, p.z - b.z0, b.z1 - p.z]; let m = 0; for (let q = 1; q < 6; q++) if (e[q] < e[m]) m = q;
+            const e = [p.x - b.x0, b.x1 - p.x, p.y - b.y0, b.y1 - p.y, p.z - b.z0, b.z1 - p.z]; if (b.y0 - r < height(p.x, p.z) + .1) e[2] = 1e9; let m = 0; for (let q = 1; q < 6; q++) if (e[q] < e[m]) m = q;   // never out through a floor
             if (m === 0) { p.x = b.x0 - r; n.x--; } else if (m === 1) { p.x = b.x1 + r; n.x++; } else if (m === 2) { p.y = b.y0 - r; n.y--; } else if (m === 3) { p.y = b.y1 + r; n.y++; } else if (m === 4) { p.z = b.z0 - r; n.z--; } else { p.z = b.z1 + r; n.z++; }
           }
           hits++; this.last = b;

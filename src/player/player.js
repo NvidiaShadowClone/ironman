@@ -114,7 +114,9 @@ export class Player {
 
     if (this.mode === 'ground') {
       const top = this.suit ? (shift ? 17 : 7.6) : (shift ? 6.5 : 3.4), k = locked ? 0 : 1; if (this.asm?.exit && this.asm.left) { wish.set(Math.sin(this.bodyYaw), 0, Math.cos(this.bodyYaw)).multiplyScalar(1.7 / top); } const tv = wish.multiplyScalar(top * k); this.vel.x = damp(this.vel.x, tv.x, tv.lengthSq() ? 9 : 12, dt); this.vel.z = damp(this.vel.z, tv.z, tv.lengthSq() ? 9 : 12, dt); this.vel.y = 0;
-      this.pos.addScaledVector(this.vel, dt); const n = V(); this.pos.y -= .3; col.sphere(this.pos, .5, n); this.pos.y += .3; const g = col.ground(this.pos.x, this.pos.z, this.pos.y - FEET, .65), w = waterAt(this.pos.x, this.pos.z);
+      const ox = this.pos.x, oy = this.pos.y, oz = this.pos.z; this.pos.addScaledVector(this.vel, dt); const n = V(); this.pos.y -= .3; col.sphere(this.pos, .5, n); this.pos.y += .3; if (n.y < -.3) { this.pos.set(ox, oy, oz); this.vel.x = this.vel.z = 0; }   // too low to stand under: stop at the edge
+      { const q = V(this.pos.x, this.pos.y + .65, this.pos.z), m = V(); if (col.sphere(q, .32, m) && m.y < -.3) { this.pos.set(ox, oy, oz); this.vel.x = this.vel.z = 0; } }
+      const g = col.ground(this.pos.x, this.pos.z, this.pos.y - FEET, .65), w = waterAt(this.pos.x, this.pos.z);
       if (g < this.pos.y - FEET - .9) { this.mode = 'air'; this.airT = 0; } else this.pos.y = damp(this.pos.y, g + FEET, 22, dt);
       if (g < w - .9 && this.suit) { this.pos.y = w + FEET; this.ignite(); }
       if (ctl && !locked && inp.pressed('Space')) { this.anim.play('jump'); this.vel.y = this.suit ? 9.5 : 5.2; this.mode = 'air'; this.airT = 0; snd.play(this.suit ? 'servo' : 'tick', this.pos); }
@@ -166,7 +168,8 @@ export class Player {
   _step(dt) {
     const n = Math.min(12, Math.max(1, Math.ceil(this.vel.length() * dt / 1.6))), h = dt / n, rad = .8;
     for (let i = 0; i < n; i++) {
-      const p = this.pos; p.addScaledVector(this.vel, h); const nn = V(); let hit = this.col.sphere(p, rad, nn), feetY = p.y - FEET, g = height(p.x, p.z); const w = waterAt(p.x, p.z), upright = this.mode !== 'fly';
+      const p = this.pos; p.addScaledVector(this.vel, h); const nn = V(); let hit = this.col.sphere(p, rad, nn), feetY = p.y - FEET; { const L = hit && this.col.last; if (L && this.mode === 'hover' && L.y1 > feetY && L.y1 - feetY < 1.7 && Math.abs(nn.y) < .5) this.vel.y = Math.max(this.vel.y, 4); }   // hover over a low ledge instead of leaning on it
+      let  g = height(p.x, p.z); const w = waterAt(p.x, p.z), upright = this.mode !== 'fly';
       // building tops count as floor
       const top = this.col.ground(p.x, p.z, feetY + .7, .1); const floor = Math.max(g, top), clear = upright ? FEET : .55;
       if (p.y - clear < floor) {
