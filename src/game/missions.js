@@ -5,6 +5,7 @@ import { height, waterAt, gorgePath, PADS, HANGAR, PITCH, CITY, BRIDGE } from '.
 import { LAYER, fxMat } from '../glsl.js';
 import { Kit, kitMaterial } from '../kit.js';
 import { LANDMARKS } from '../world/city.js';
+import { STORY, addStory } from './story.js';
 
 const pad = id => PADS.find(p => p.id === id), P3 = (id, y = 0) => { const p = pad(id); return V(p.x, p.h + y, p.z); };
 export const MISSIONS = [
@@ -19,6 +20,7 @@ export const MISSIONS = [
   { id: 'peak', name: 'Silence the summit', kind: 'Assault', desc: 'Take the mountain radar site apart above the cloud line.', at: () => P3('peak', 90).add(V(-560, 0, 420)), pay: 1400, need: 3 },
   { id: 'goliath', name: 'Goliath', kind: 'Boss', desc: 'A 28-metre war machine has come ashore at the island airbase.', at: () => P3('island', 130).add(V(-650, 0, -260)), pay: 3000, need: 4 },
   { id: 'leviathan', name: 'Leviathan', kind: 'Boss', desc: 'A flying carrier is circling the city. Kill its engines, then its reactor.', at: () => V(0, 420, -950), pay: 4000, need: 5 },
+  ...STORY,
 ];
 
 /** A rescued office worker, built from tapered limbs between joints. `held` lies across the carrier's forearms, otherwise waving. */
@@ -41,20 +43,20 @@ export class Missions {
     const rm = c => fxMat({ uniforms: { uC: { value: V(...c) }, uA: { value: 1 } }, blending: THREE.AdditiveBlending, side: THREE.DoubleSide, vertexShader: 'varying vec2 vUv;varying vec3 vN,vV;void main(){vUv=uv;vec4 p=modelViewMatrix*vec4(position,1.);vN=normalize(normalMatrix*normal);vV=normalize(-p.xyz);gl_Position=projectionMatrix*p;}', fragmentShader: 'uniform vec3 uC;uniform float uA,uTime;varying vec2 vUv;varying vec3 vN,vV;void main(){float f=.5+.5*abs(dot(vN,vV));float s=.55+.45*step(.35,fract(vUv.x*24.-uTime*.8));gl_FragColor=vec4(uC*f*s*uA,1.);}' });
     this.rings = Array.from({ length: 4 }, (_, i) => { const m = new THREE.Mesh(new THREE.TorusGeometry(15, .55, 10, 72), rm(i ? [.12, .4, .9] : [1.0, 2.6, 5.2])); const h = new THREE.Mesh(new THREE.TorusGeometry(12.6, .12, 6, 60), m.material); m.add(h); m.layers.set(LAYER.FX); h.layers.set(LAYER.FX); m.visible = false; m.renderOrder = 12; s.add(m); return m; });
     const bg = new THREE.CylinderGeometry(5, 5, 420, 24, 1, true).translate(0, 210, 0); this.beam = c => { const m = new THREE.Mesh(bg, fxMat({ uniforms: { uC: { value: V(...c) } }, blending: THREE.AdditiveBlending, side: THREE.DoubleSide, vertexShader: 'varying vec2 vUv;varying float vD;void main(){vUv=uv;vec4 p=modelViewMatrix*vec4(position,1.);vD=length(p.xyz);gl_Position=projectionMatrix*p;}', fragmentShader: 'uniform vec3 uC;uniform float uTime;varying vec2 vUv;varying float vD;void main(){float a=pow(1.-vUv.y,1.6)*(.5+.5*sin(vUv.y*90.-uTime*4.)*.5)*smoothstep(8.,60.,vD);gl_FragColor=vec4(uC*a*.55,1.);}' })); m.layers.set(LAYER.FX); m.frustumCulled = false; m.renderOrder = 11; m.visible = false; s.add(m); return m; };
-    this.beacons = MISSIONS.map(m => { const b = this.beam([.25, .8, 1.8]), p = m.at(); b.position.set(p.x, Math.max(height(p.x, p.z), waterAt(p.x, p.z)), p.z); return { m, b, p }; }); this.goal = this.beam([.3, 2, .9]);
+    this.beacons = MISSIONS.map(m => { const b = this.beam(m.after ? [1.9, 1.15, .3] : [.25, .8, 1.8]), p = m.at(); b.position.set(p.x, Math.max(height(p.x, p.z), waterAt(p.x, p.z)), p.z); return { m, b, p }; }); this.goal = this.beam([.3, 2, .9]);
     // civilians
 this.civG = civilian(false); this.civC = civilian(true); this.civM = kitMaterial(); this.civs = [];
   }
   get idle() { return !this.cur; }
-  get done() { return Object.keys(this.g.save.done).length; }
-  unlocked(m) { return this.done >= m.need; }
+  get done() { return Object.keys(this.g.save.done).filter(k => !k.startsWith('st')).length; }
+  unlocked(m) { return m.after ? !!this.g.save.done[m.after] : this.done >= m.need; }
   def(id) { return MISSIONS.find(m => m.id === id); }
 
   start(id) {
     if (this.cur) this.stop(); const m = this.def(id), g = this.g; this.cur = m; this.st = { t: 0, step: 0 }; this.time = 0; this.obj = []; this.marks = []; this.timer = null; this.count = null; g.combat.clear('amb'); g.hud.banner(m.name, m.kind); g.sound.play('boot'); g.setWaypoint(null); this['s_' + ({ slalom: 'rings', canyon: 'rings', base: 'assault', peak: 'assault' }[id] || id)](m); g.ui.refresh?.();
   }
-  stop() { const g = this.g; g.combat.clear('mission'); g.combat.ms = g.combat.ms.filter(m => m.team === 'player'); for (const c of this.civs) g.pipe.scene.remove(c.mesh); this.civs = []; for (const r of this.rings) r.visible = false; this.goal.visible = false; this.fires = null; this.cur = null; this.obj = []; this.marks = []; this.timer = null; this.count = null; }
-  win(sub = '') { const m = this.cur, g = this.g; if (!m) return; const first = !g.save.done[m.id]; const pay = Math.round(m.pay * (first ? 1 : .4)); g.save.done[m.id] = 1; if (m.medals) { const b = g.save.best[m.id]; if (!b || this.st.t < b) g.save.best[m.id] = +this.st.t.toFixed(1); } g.reward(pay, null); g.hud.banner('Mission complete', `${sub ? sub + '  /  ' : ''}+${pay} credits`); g.sound.play('win'); g.say(pick(['Mission complete. Clean work.', 'Objective secured.', 'That is a win.'])); this.stop(); const n = MISSIONS.filter(q => q.need === this.done); if (first && n.length) g.later(4.5, () => g.hud.toast('NEW MISSION AVAILABLE', n.map(q => q.name).join(', '))); g.persist(); }
+  stop() { const g = this.g; if (this.hush !== undefined) { g.env.auto = this.hush; this.hush = undefined; } this.close(); g.combat.clear('mission'); g.combat.ms = g.combat.ms.filter(m => m.team === 'player'); for (const c of this.civs) g.pipe.scene.remove(c.mesh); this.civs = []; for (const r of this.rings) r.visible = false; this.goal.visible = false; this.fires = null; this.cur = null; this.obj = []; this.marks = []; this.timer = null; this.count = null; }
+  win(sub = '') { const m = this.cur, g = this.g; if (!m) return; const first = !g.save.done[m.id]; const pay = Math.round(m.pay * (first ? 1 : .4)); g.save.done[m.id] = 1; if (m.medals) { const b = g.save.best[m.id]; if (!b || this.st.t < b) g.save.best[m.id] = +this.st.t.toFixed(1); } g.reward(pay, null); g.hud.banner('Mission complete', `${sub ? sub + '  /  ' : ''}+${pay} credits`); g.sound.play('win'); g.say(pick(['Mission complete. Clean work.', 'Objective secured.', 'That is a win.'])); this.stop(); const n = MISSIONS.filter(q => q.after ? q.after === m.id : q.need === this.done); if (first && n.length) g.later(4.5, () => g.hud.toast('NEW MISSION AVAILABLE', n.map(q => q.name).join(', '))); g.persist(); }
   fail(why) { if (!this.cur) return; const id = this.cur.id; this.g.hud.banner('Mission failed', why); this.g.sound.play('fail'); this.g.say('Mission failed. ' + why); this.stop(); this.g.setWaypoint(this.beacons.find(b => b.m.id === id).p, 'Retry'); }
   event(n, a) { if (this.cur) this['e_' + n]?.(a); if (n === 'kill' && a.tag?.startsWith?.('post:')) { const p = this.posts[a.tag.slice(5)]; if (p) { p.left--; if (p.left <= 0 && !p.clear) { p.clear = true; this.g.reward(250, 'OUTPOST CLEARED'); } } } }
   say(t) { this.g.say(t, true); }
@@ -111,7 +113,7 @@ this.civG = civilian(false); this.civC = civilian(true); this.civM = kitMaterial
   e_kill(e) { if (e.type === 'goliath' || e.type === 'leviathan') { this.g.combat.clear('mission'); this.g.later(2.6, () => this.win('Threat eliminated')); } }
 
   update(dt) {
-    this.dt = dt; const g = this.g, P = g.player; this.bossBar = null; if (this.cur) { this.st.t += dt; this['u_' + this.cur.id]?.(dt); }
+    this.dt = dt; const g = this.g, P = g.player; this.bossBar = null; this._lines(dt); if (this.cur) { this.st.t += dt; this['u_' + this.cur.id]?.(dt); }
     this.near = null; for (const b of this.beacons) { const v = !this.cur && this.unlocked(b.m); b.b.visible = v && P.pos.distanceTo(b.p) > 30; if (v && P.pos.distanceTo(b.p) < 90) this.near = b.m; }
     if (this.cur) return;
     // outposts wake up as you approach and reset when you leave
@@ -122,3 +124,4 @@ this.civG = civilian(false); this.civC = civilian(true); this.civM = kitMaterial
   }
 }
 void LANDMARKS; void BRIDGE; void smooth; void UP;
+addStory(Missions);

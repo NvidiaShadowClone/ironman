@@ -111,6 +111,23 @@ float core=exp(-r*r*120.)*3.4,g=exp(-r*r*20.)*.40+pow(1.-r,3.)*.08,st=exp(-abs(v
   }
 }
 
+/** A glowing line through any number of points, always facing the camera: whips, lightning, chains, warning circles. */
+export class Cord {
+  constructor(scene, n = 32) {
+    this.n = n; this.on = false; const g = this.g = new THREE.BufferGeometry(), at = (k, s) => { const a = new THREE.BufferAttribute(new Float32Array(n * 2 * s), s); a.setUsage(THREE.DynamicDrawUsage); g.setAttribute(k, a); return a; }; this.P = at('position', 3); this.D = at('aD', 3); this.A = at('aA', 3); const ix = []; for (let i = 0; i < n - 1; i++) { const o = i * 2; ix.push(o, o + 1, o + 2, o + 1, o + 3, o + 2); } g.setIndex(ix);
+    this.m = fxMat({ uniforms: { uW: { value: .1 }, uC: { value: V(1, 1, 1) }, uK: { value: 1 }, uZap: { value: 0 }, uTap: { value: 0 } }, side: THREE.DoubleSide, blending: THREE.AdditiveBlending,
+      vertexShader: 'attribute vec3 aD,aA;uniform float uW,uTap;varying vec3 vA;varying float vS;void main(){vA=aA;vec3 v=normalize(cameraPosition-position),s=normalize(cross(aD,v)+1e-5);float d=distance(cameraPosition,position),w=uW*mix(1.,1.-aA.y*.75,uTap);vS=max(1.,d*.0011/w);gl_Position=projectionMatrix*viewMatrix*vec4(position+s*aA.x*w*5.*vS,1.);}',
+      fragmentShader: 'uniform vec3 uC;uniform float uK,uZap,uTime;uniform sampler2D uNoise;varying vec3 vA;varying float vS;void main(){float n=texture2D(uNoise,vec2(vA.z*.16-uTime*2.6,uTime*1.9)).r-.5,n2=texture2D(uNoise,vec2(vA.z*.5+uTime*4.1,uTime*3.3)).g;float x=abs(vA.x+n*.75*uZap),y=abs(vA.x);float core=smoothstep(.20,.05,y),arc=smoothstep(.10,.0,x-.02)*uZap*step(.35,n2),gl=pow(max(1.-y,0.),2.6);gl_FragColor=vec4((mix(uC,vec3(1.)+uC,.55)*core*1.05+(uC+.3)*arc*.7+uC*gl*.16*(.7+.6*n2*uZap))*uK/sqrt(vS),1.);}' });
+    this.mesh = new THREE.Mesh(g, this.m); this.mesh.frustumCulled = false; this.mesh.layers.set(LAYER.FX); this.mesh.renderOrder = 20; this.mesh.visible = false; scene.add(this.mesh);
+  }
+  set(pts, w, col, k = 1, zap = 0, tap = 0) {
+    const n = pts.length, U = this.m.uniforms; this.mesh.visible = k > .01 && n > 1; if (!this.mesh.visible) return this; U.uW.value = w; U.uC.value.set(...col); U.uK.value = k; U.uZap.value = zap; U.uTap.value = tap; let L = 0;
+    for (let i = 0; i < this.n; i++) { const j = Math.min(i, n - 1), p = pts[j], a = pts[Math.max(0, j - 1)], b = pts[Math.min(n - 1, j + 1)]; if (i && i < n) L += Math.hypot(p.x - a.x, p.y - a.y, p.z - a.z); for (const s of [0, 1]) { const o = i * 2 + s; this.P.setXYZ(o, p.x, p.y, p.z); this.D.setXYZ(o, b.x - a.x, b.y - a.y, b.z - a.z); this.A.setXYZ(o, s ? 1 : -1, j / (n - 1), L); } }
+    this.P.needsUpdate = this.D.needsUpdate = this.A.needsUpdate = true; return this;
+  }
+  hide() { this.mesh.visible = false; }
+}
+
 export class FX {
   constructor(pipe) {
     this.pipe = pipe; const s = this.scene = pipe.scene; this.add = new Particles(s, pipe, 7000, true); this.alpha = new Particles(s, pipe, 5000, false); this.onShake = null; this.sound = null;
@@ -131,6 +148,11 @@ export class FX {
     // beam
     this.beams = Array.from({ length: 3 }, () => { const m = new THREE.Mesh(new THREE.CylinderGeometry(1, 1, 1, 18, 1, true).translate(0, .5, 0), fxMat({ uniforms: { uK: { value: 0 }, uC: { value: V(.3, .7, 1) }, uLen: { value: 1 } }, blending: THREE.AdditiveBlending, side: THREE.DoubleSide, vertexShader: 'varying vec2 vUv;varying vec3 vN,vV;void main(){vUv=uv;vec4 p=modelViewMatrix*vec4(position,1.);vN=normalize(normalMatrix*normal);vV=normalize(-p.xyz);gl_Position=projectionMatrix*p;}', fragmentShader: 'uniform float uK,uTime,uLen;uniform vec3 uC;uniform sampler2D uNoise;varying vec2 vUv;varying vec3 vN,vV;void main(){float f=abs(dot(vN,vV));float n=texture2D(uNoise,vec2(vUv.x*2.,vUv.y*uLen*.02-uTime*4.)).r;vec3 c=uC*pow(f,1.3)*(.6+1.8*n)*2.4+vec3(1.)*pow(f,5.)*5.;gl_FragColor=vec4(c*uK*smoothstep(0.,.01,vUv.y),1.);}' })); m.visible = false; m.frustumCulled = false; m.layers.set(LAYER.FX); m.renderOrder = 21; s.add(m); return m; });
   }
+  /** Borrow a cord; give it back with free(). */
+  cord(n = 32) { this.cords = this.cords || []; let c = this.cords.find(q => !q.on && q.n === n); if (!c) this.cords.push(c = new Cord(this.scene, n)); c.on = true; return c; }
+  free(c) { if (c) { c.on = false; c.hide(); } }
+  /** Jagged bolt from a to b that lives for a moment. */
+  bolt(a, b, col = [.5, 1.6, .7], w = .12, life = .16, jag = .09) { const c = this.cord(24); c.life = c.t = life; c.pts = Array.from({ length: 24 }, (_, i) => { const u = i / 23, L = a.distanceTo(b) * jag * Math.sin(Math.PI * u); return new THREE.Vector3().lerpVectors(a, b, u).add(new THREE.Vector3(rand(-L, L), rand(-L, L), rand(-L, L))); }); c.set(c.pts, w, col, 1.3, 1); c.bw = w; c.bc = col; (this.bolts = this.bolts || []).push(c); return c; }
   trail(o) { const t = new Trail(this.scene, o); this.trails.push(t); return t; }
   light(p, col, i, d = .3, dist = 60) { const o = this.lights[this.li]; this.li = (this.li + 1) % this.lights.length; o.l.position.copy(p); o.l.color.setRGB(...col); o.l.distance = dist; o.i = i; o.t = o.d = d; }
   ring(p, r, n = UP, col = [.6, .8, 1], d = .7) { const o = this.rings[this.ri]; this.ri = (this.ri + 1) % this.rings.length; o.m.visible = true; o.m.position.copy(p).addScaledVector(n, .15); o.m.quaternion.setFromUnitVectors(V(0, 0, 1), n); o.m.material.uniforms.uC.value.set(...col); o.t = 0; o.d = d; o.r = r; }
@@ -155,6 +177,7 @@ export class FX {
   dust(p, r, n, sp, col = [.42, .38, .32], life = 1.6) { for (let i = 0; i < n; i++) { const a = rand(TAU); T1.set(Math.cos(a), 0, Math.sin(a)); T2.copy(p).addScaledVector(T1, r * rand(.3, 1)); T2.y += .3; T1.multiplyScalar(sp * rand(.5, 1.2)); T1.y = rand(.3, 2); this.alpha.spawn(1, T2, T1, life * rand(.6, 1.3), rand(.5, 1.1), rand(2, 4.2), col[0], col[1], col[2], rand(.15, .4), 1.5, .3, rand(6), rand(-.6, .6)); } }
   spray(p, n, sp, h = 5, base = V()) { for (let i = 0; i < n; i++) { T0.set(rand(-1, 1) * sp, rand(.3, 1) * h, rand(-1, 1) * sp).add(base); this.alpha.spawn(1, p, T0, rand(.5, 1.3), rand(.2, .5), rand(.9, 2.4), 1.5, 1.6, 1.7, rand(.2, .5), 1.2, -8, rand(6)); } }
   update(dt, col) {
+    if (this.bolts?.length) this.bolts = this.bolts.filter(c => { c.t -= dt; if (c.t <= 0) { this.free(c); return false; } c.m.uniforms.uK.value = 1.3 * (c.t / c.life) * (.6 + .4 * Math.random()); return true; });
     for (const o of this.rings) if (o.t < o.d) { o.t += dt; const k = clamp(o.t / o.d); o.m.scale.setScalar(o.r * (1 - Math.pow(1 - k, 3)) + .01); o.m.material.uniforms.uK.value = k; if (k >= 1) o.m.visible = false; }
     for (const o of this.sph) if (o.t < o.d) { o.t += dt; const k = clamp(o.t / o.d); o.m.scale.setScalar(o.r * (1 - Math.pow(1 - k, 3)) + .01); o.m.material.uniforms.uK.value = k; if (k >= 1) o.m.visible = false; }
     for (const o of this.decals) if (o.m.visible) { o.t += dt; o.m.material.uniforms.uA.value = 1 - clamp((o.t - 22) / 8); o.m.material.uniforms.uHot.value = o.hot * Math.exp(-o.t * .9); if (o.t > 30) o.m.visible = false; }

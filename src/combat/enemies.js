@@ -23,6 +23,8 @@ const MODELS = {
 };
 const geos = {}; const model = t => geos[t] || (geos[t] = Object.fromEntries(Object.entries(MODELS[t]()).filter(([, k]) => k.l.length).map(([n, k]) => [n, k.geo()])));
 
+/** Filled in by foes.js, illusion.js and story.js. */
+export const FOE_STATS = {};
 export const STATS = {
   drone: { hp: 42, r: 2.1, grab: true, name: 'WASP DRONE', xp: 25, boom: .8 }, striker: { hp: 85, r: 2.8, name: 'STRIKER', xp: 45, boom: 1 }, jet: { hp: 170, r: 6, name: 'TALON FIGHTER', xp: 90, boom: 1.8 }, heli: { hp: 260, r: 4.5, name: 'GUNSHIP', xp: 110, boom: 1.9 },
   sam: { hp: 150, r: 3.4, name: 'SAM LAUNCHER', xp: 70, boom: 1.7, ground: true }, mech: { hp: 760, r: 3.3, name: 'JUGGERNAUT', xp: 180, boom: 2.2, ground: true }, icbm: { hp: 70, r: 3.6, name: 'CRUISE MISSILE', xp: 60, boom: 2.4 },
@@ -31,7 +33,7 @@ export const STATS = {
 
 export class Enemy {
   constructor(cb, type, pos, o = {}) {
-    const s = STATS[type]; this.cb = cb; this.g = cb.g; this.type = type; this.stat = s; this.name = s.name; const df = this.g.settings.difficulty; this.dk = df === 'hard' ? 1.25 : df === 'easy' ? .5 : .78; this.max = this.hp = s.hp * (df === 'hard' ? 1.25 : df === 'easy' ? .8 : 1); this.r = s.r; this.pos = V().copy(pos); this.vel = V(); this.fwd = V(0, 0, 1); this.up = V(0, 1, 0); this.dead = false; this.t = rand(10); this.fire = rand(1.2, 3.2); this.burst = 0; this.dodgeT = rand(1, 3); this.think = 0; this.home = V().copy(pos); this.tag = o.tag; this.parent = o.parent; this.off = o.off; this.lock = 0; this.los = true; this.hitT = 0; this.flash = 0; this.bank = 0; Object.assign(this, o.set || {});
+    const s = STATS[type] || FOE_STATS[type]; this.cb = cb; this.g = cb.g; this.type = type; this.stat = s; this.name = s.name; const df = this.g.settings.difficulty; this.dk = df === 'hard' ? 1.25 : df === 'easy' ? .5 : .78; this.max = this.hp = s.hp * (df === 'hard' ? 1.25 : df === 'easy' ? .8 : 1); this.r = s.r; this.pos = V().copy(pos); this.vel = V(); this.fwd = V(0, 0, 1); this.up = V(0, 1, 0); this.dead = false; this.t = rand(10); this.fire = rand(1.2, 3.2); this.burst = 0; this.dodgeT = rand(1, 3); this.think = 0; this.home = V().copy(pos); this.tag = o.tag; this.parent = o.parent; this.off = o.off; this.lock = 0; this.los = true; this.hitT = 0; this.flash = 0; this.bank = 0; Object.assign(this, o.set || {}); if (s.foe) { this._init(o); return; }
     this.root = new THREE.Group(); this.mat = ownMat(); const M = model(type === 'goliath' ? 'mech' : type), mk = n => { const m = new THREE.Mesh(M[n], this.mat); m.castShadow = true; m.receiveShadow = true; return m; }; this.root.add(this.body = mk('body'));
     if (type === 'heli') { this.rotor = mk('rotor'); this.rotor.position.y = 2.3; this.tail = mk('tail'); this.tail.position.set(.25, 1.6, -9.6); this.body.add(this.rotor, this.tail); }
     if (type === 'sam') { this.turret = mk('turret'); this.turret.position.y = 1.8; this.root.add(this.turret); }
@@ -46,7 +48,7 @@ export class Enemy {
     this.root.position.copy(this.pos); if (!this.parent && !this.stat.ground) { const f = this.fwd, r = V().crossVectors(UP, f); if (r.lengthSq() < 1e-4) r.set(1, 0, 0); r.normalize(); const u = V().crossVectors(f, r), m = this._m || (this._m = new THREE.Matrix4()); m.makeBasis(r, u, f); this.root.quaternion.setFromRotationMatrix(m); this.root.rotateZ(this.bank); } else if (this.sc) this.root.rotation.set(0, this.yaw, 0);
   }
   hit(d, p, src) {
-    if (this.dead) return; if (this.armoured?.()) { d *= .08; if (this.hitT <= 0) this.g.fx.sparks(p || this.pos, 6, 12, [1, 1.6, 3]); } this.hp -= d; this.flash = 1; this.hitT = .1; if (src === 'player') { this.g.hud.hitMark(this.hp <= 0); if (d > 1) this.g.sound.play('hit', p || this.pos); this.lastSrc = 'player'; }
+    if (this.dead) return; if (this.armoured?.()) { d *= this.stat.foe ? .12 : .08; if (this.hitT <= 0) this.g.fx.sparks(p || this.pos, 6, 12, [1, 1.6, 3]); } this.hp -= d; this.flash = 1; this.hitT = .1; if (src === 'player') { this.g.hud.hitMark(this.hp <= 0); if (d > 1) this.g.sound.play('hit', p || this.pos); this.lastSrc = 'player'; }
     if (this.hp <= 0) this.die(src);
   }
   die(src) {

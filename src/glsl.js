@@ -22,6 +22,8 @@ export const G = {
   uMist: { value: 0 },        // valley mist: density at river level, thinning quickly with height
   uTeal: { value: 0 },        // jungle haze tint
   uNoise: { value: null },    // tiling RGBA noise
+  uWarp: { value: new THREE.Vector4(0, 0, 0, 170) },   // illusions: centre x,z, fold strength, radius that stays flat
+  uWarpD: { value: new THREE.Vector4(1, 0, 0, 0) },     // fold direction x,z, block heave (m), block drop (m)
   uCSh: { value: null },      // cloud shadow map seen from above
   uCShO: { value: new THREE.Vector4(0, 0, 1 / 9000, 0) },   // centre, 1/size, strength
 };
@@ -60,7 +62,24 @@ vec3 applyFog(vec3 col,vec3 cam,vec3 wp){
 `;
 
 // Swap three's built-in fog for the shared atmospheric model.
-THREE.ShaderChunk.fog_pars_vertex = '#ifdef USE_FOG\nvarying vec3 vFogV;\n#endif';
+THREE.ShaderChunk.fog_pars_vertex = `#ifdef USE_FOG
+varying vec3 vFogV;uniform vec4 uWarp,uWarpD;
+#define WARP_T uTimeW
+uniform float uTimeW;
+// Illusions bend the drawn world, never the solid one: the ground near the pilot always stays where it is.
+vec3 warpW(vec3 w){vec2 q=w.xz-uWarp.xy;
+ if(uWarpD.z+uWarpD.w>.01&&w.z<1010.){vec2 id=floor(w.xz/130.),m=(id+.5)*130.-uWarp.xy;float h=fract(sin(dot(id,vec2(127.1,311.7)))*43758.5453),e=smoothstep(95.,300.,length(m))*step(5.,w.y+uWarpD.w);w.y+=e*(uWarpD.z*sin(uTimeW*(.5+h*.6)+h*6.283)-uWarpD.w*(.25+.75*h));}
+ if(uWarp.z>.001){float u=dot(q,uWarpD.xy),s=sign(u),a=abs(u)-uWarp.w;if(a>0.){float R=300./uWarp.z,t=min(a/R,1.85),r=a-t*R,k=R-(w.y-8.),c=cos(t),n=sin(t);float un=uWarp.w+k*n+r*c;w.y=8.+R-k*c+r*n;w.xz+=uWarpD.xy*s*(un-abs(u));}}
+ return w;}
+#endif`;
+THREE.ShaderChunk.project_vertex = THREE.ShaderChunk.project_vertex.replace('gl_Position =', `#if defined(USE_FOG)&&!defined(NOWARP)
+if(uWarp.z+uWarpD.z+uWarpD.w>.001){vec4 wq=vec4(transformed,1.);
+#ifdef USE_INSTANCING
+wq=instanceMatrix*wq;
+#endif
+mvPosition=viewMatrix*vec4(warpW((modelMatrix*wq).xyz),1.);}
+#endif
+gl_Position =`);
 THREE.ShaderChunk.fog_vertex = '#ifdef USE_FOG\nvFogV=mvPosition.xyz;\n#endif';
 THREE.ShaderChunk.fog_pars_fragment = `#ifdef USE_FOG\nvarying vec3 vFogV;\n${SKY_FN}
 uniform sampler2D uCSh;uniform vec4 uCShO;
@@ -92,7 +111,7 @@ THREE.ShaderChunk.fog_fragment = `#ifdef USE_FOG
 /** Attach global uniforms (and optional shader edits) to a built-in material. */
 export function patch(mat, edit, key = '') {
   mat.onBeforeCompile = sh => {
-    Object.assign(sh.uniforms, G);
+    Object.assign(sh.uniforms, G); sh.uniforms.uTimeW = G.uTime;
     if (edit) edit(sh);
   };
   mat.customProgramCacheKey = () => 'arc' + key;

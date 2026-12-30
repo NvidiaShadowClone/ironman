@@ -2,6 +2,7 @@
 // few distances, how high the solid things nearer than that reach (hills, buildings, the hangar's walls).
 // Anything that lies completely below that line is skipped before it costs a draw call.
 import * as THREE from 'three';
+import { G } from './glsl.js';
 import { height, HANGAR } from './world/terrain.js';
 
 const AZ = 360, CELL = 64, W = 256, OFF = W / 2, D = [90, 140, 200, 280, 380, 520, 700, 950, 1300, 1800, 2500, 3500, 5000], ND = D.length, NONE = -1e6, TAU = Math.PI * 2;
@@ -9,13 +10,13 @@ export class Occluder {
   constructor(col) {
     this.col = col; this.on = false; this.live = false; this.enabled = true; this.h = new Float32Array(AZ * ND); this.cell = new Float32Array(W * W).fill(NaN); this.want = []; this.cut = 0; this.seen = 0; this.eye = new THREE.Vector3(); this.old = 0; this.box = null;
     const self = this, F = THREE.Frustum.prototype, base = F.intersectsObject; if (F._arc) { F._arc.o = this; return; } F._arc = { o: this };
-    F.intersectsObject = function (m) { if (!base.call(this, m)) return false; const o = F._arc.o; if (!o.live || this.shadow || m.isInstancedMesh && !m.boundingSphere) return true; const r = !o.hidden(m); r ? o.seen++ : o.cut++; return r; }; void self;
+    F.intersectsObject = function (m) { const o = F._arc.o; if (o.warp && !this.shadow) { const b = m.geometry.boundingSphere, n = m.matrixWorld.elements, c = m.isInstancedMesh ? m.boundingSphere : b; return !c || Math.hypot(c.center.x + (m.isInstancedMesh ? 0 : n[12]) - o.eye.x, c.center.z + (m.isInstancedMesh ? 0 : n[14]) - o.eye.z) - c.radius < 1500 || base.call(this, m); } if (!base.call(this, m)) return false; if (!o.live || this.shadow || m.isInstancedMesh && !m.boundingSphere) return true; const r = !o.hidden(m); r ? o.seen++ : o.cut++; return r; }; void self;
   }
   _min(i, j) { const k = (j + OFF) * W + i + OFF; if (i < -OFF || j < -OFF || i >= OFF || j >= OFF) return NONE; const v = this.cell[k]; if (v === v) return v; if (this.want.length < 4000) { this.want.push(i, j); this.cell[k] = NONE; } return NONE; }
   /** Lowest ground in a cell, found a few cells per frame and then kept. */
   _fill(ms) { const t = performance.now(); while (this.want.length && performance.now() - t < ms) { const j = this.want.pop(), i = this.want.pop(); let m = 1e9; for (let a = 0; a <= 4; a++) for (let b = 0; b <= 4; b++) m = Math.min(m, height((i + a / 4) * CELL, (j + b / 4) * CELL)); this.cell[(j + OFF) * W + i + OFF] = m - 4; } }
   build(cam) {
-    const e = this.eye.setFromMatrixPosition(cam.matrixWorld), H = this.h; this.cut = this.seen = 0; this.live = false; if (!this.enabled || e.y < height(e.x, e.z) + .2) return; this.live = true; this._fill(.35); H.fill(NONE);
+    const e = this.eye.setFromMatrixPosition(cam.matrixWorld), H = this.h; this.cut = this.seen = 0; this.live = false; { const w = G.uWarp.value, d = G.uWarpD.value; this.warp = w.z + d.z + d.w > .001; } if (this.warp || !this.enabled || e.y < height(e.x, e.z) + .2) return; this.live = true; this._fill(.35); H.fill(NONE);
     const put = (a, d, s) => { for (let k = 0; k < ND; k++) if (D[k] >= d) { const q = a * ND + k; if (s > H[q]) H[q] = s; return; } };
     // terrain
     for (let a = 0; a < AZ; a++) { const t = (a + .5) / AZ * TAU, x = Math.sin(t), z = Math.cos(t), wx = z * TAU / AZ * .5, wz = -x * TAU / AZ * .5; for (let d = 96; d < 3600; d += d < 1200 ? 56 : 112) { let m = 1e9; for (let s = d < 1000 ? 0 : -1; s <= 1; s += 2) m = Math.min(m, this._min(Math.floor((e.x + x * d + wx * d * s) / CELL), Math.floor((e.z + z * d + wz * d * s) / CELL))); if (m < -1e5) continue; const y = m - e.y; put(a, d + 46, y > 0 ? y / (d + 46) : y / (d - 46)); } }

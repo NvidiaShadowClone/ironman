@@ -70,6 +70,13 @@ export class Sound {
       case 'fail': [392, 330, 262].forEach((f, i) => { this._t(n, t + i * .16, .7, 'triangle', f, f * .98, .13); }); break;
       case 'boot': [220, 440, 660, 880].forEach((f, i) => this._t(n, t + i * .09, .4, 'sine', f, f * 1.01, .06)); break;
       case 'thunder': this._n(n, t, 3.6, 'lowpass', 900 * k, 40, 1.1 * k, .4, this.brown); this._n(n, t + .1, .5, 'lowpass', 2600 * k, 200, .3 * k); break;
+      case 'crack': this._n(n, t, .05, 'highpass', 5200, 3000, .9 * k); this._t(n, t, .06, 'square', 2600, 240, .16 * k); this._n(n, t + .02, .35, 'bandpass', 2600, 500, .32 * k, 1.4); break;
+      case 'zap': for (let i = 0; i < 4; i++) { const d = i * .045 + rand(.02); this._t(n, t + d, .05, 'sawtooth', rand(700, 2400), rand(90, 300), .10 * k); this._n(n, t + d, .05, 'bandpass', rand(2000, 5000), 900, .22 * k, 2); } break;
+      case 'magic': [311, 466, 622, 932].forEach((f, i) => { this._t(n, t + i * .03, 1.0, 'sine', f * 1.5, f, .10 * k, .02); }); this._n(n, t, .9, 'bandpass', 3800, 500, .16 * k, 1.6); break;
+      case 'poof': this._n(n, t, .5, 'bandpass', 900, 260, .4 * k, .7); this._t(n, t, .35, 'sine', 520, 140, .12 * k); break;
+      case 'glass': for (let i = 0; i < 9; i++) this._t(n, t + rand(.35), rand(.2, .7), 'sine', rand(2200, 6500), rand(1800, 5200), .06 * k, .002); this._n(n, t, .5, 'highpass', 4200, 2600, .55 * k); this._t(n, t, .5, 'sine', 120, 40, .5 * k); break;
+      case 'choir': [147, 220, 294, 441].forEach((f, i) => this._t(n, t + i * .05, 2.4, 'triangle', f, f * 1.004, .05 * k, .5)); break;
+      case 'bell': [98, 233, 311, 587].forEach((f, i) => this._t(n, t, 3.4 - i * .6, 'sine', f, f * .997, .16 * k / (1 + i * .4), .004)); break;
       case 'empty': this._t(n, t, .08, 'square', 170, 120, .06); break;
     }
   }

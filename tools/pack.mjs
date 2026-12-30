@@ -19,7 +19,7 @@ const esc = s => s.replaceAll('</script', '<\\/script').replaceAll('<!--', '<\\!
 const font = readFileSync(resolve(root, 'fonts/saira.woff2')).toString('base64');
 const css = readFileSync(resolve(root, 'css/style.css'), 'utf8').replace(/url\([^)]*saira\.woff2[^)]*\)/, `url(data:font/woff2;base64,${font})`);
 const list = (d, ok) => { const p = resolve(root, d); return existsSync(p) ? readdirSync(p).filter(f => /\.(bin|jpg)$/.test(f) && ok(f)).map(f => [f, resolve(p, f)]) : []; };
-const files = [...list('assets/suits', f => all || FREE.includes(f.replace(/(_[cnmx])?\.\w+$/, ''))), ...list('assets/env', () => true)];
+const files = [...list('assets/suits', f => all || FREE.includes(f.replace(/(_[cnmx])?\.\w+$/, ''))), ...list('assets/env', () => true), ...(all ? list('assets/cast', () => true).map(([f, p]) => ['cast/' + f, p]) : [])];
 const assets = files.map(([f, p]) => `<script type="text/plain" data-asset="${f}">${readFileSync(p).toString('base64')}</script>`).join('\n');
 let html = readFileSync(resolve(root, 'index.html'), 'utf8');
 html = html.replace(/<link[^>]*style\.css[^>]*>/, () => `<style>\n${css}\n</style>`).replace(/<link[^>]*(preload|modulepreload)[^>]*>\s*/g, '').replace(/<script type="importmap">[\s\S]*?<\/script>\s*/, '')

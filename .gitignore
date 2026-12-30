@@ -4,3 +4,5 @@ assets/suits/crimson3*
 assets/suits/crimson7b*
 assets/suits/pilot*
 ARC-full.html
+# Supplied characters: licences unknown, so the game falls back to its own figures when they are absent.
+assets/cast/
