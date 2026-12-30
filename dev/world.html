@@ -1,0 +1,14 @@
+<!DOCTYPE html><style>body{margin:0;background:#000}canvas{width:100vw;height:100vh;display:block}</style>
+<script type="importmap">{"imports":{"three":"../vendor/three.module.min.js"}}</script><canvas id="view"></canvas>
+<script type="module">
+import * as THREE from 'three'; import {G} from '../src/glsl.js'; import {Pipeline,makeCloudVolume} from '../src/renderer.js'; import {Environment,makeNoiseTexture} from '../src/environment.js';
+import {Terrain} from '../src/world/terrain.js'; import {Colliders} from '../src/world/colliders.js'; import {City} from '../src/world/city.js'; import {Water} from '../src/world/water.js'; import {Nature} from '../src/world/nature.js'; import {Structures} from '../src/world/structures.js'; import {Traffic} from '../src/world/traffic.js';
+const T=(n,f)=>{const t=performance.now();const r=f();console.log(n,(performance.now()-t).toFixed(0)+'ms');return r;};
+G.uNoise.value=makeNoiseTexture();
+const P=new Pipeline(document.getElementById('view'));P.setQuality('high');P.cu.uVol.value=T('vol',()=>makeCloudVolume());
+const E=new Environment(P);E.setShadowSize(2048);const col=new Colliders();
+const terr=new Terrain(P.scene),city=T('city',()=>new City(P.scene,col)),water=new Water(P.scene,P),nat=T('nature',()=>new Nature(P.scene)),st=T('struct',()=>new Structures(P.scene,col,E)),tr=T('traffic',()=>new Traffic(P.scene));
+window.shot=(px,py,pz,tx,ty,tz,time=15,w='clear',fov=65)=>{E.auto=false;E.autoWeather=false;E.setTime(time);E.setWeather(w,true);G.uWet.value=w=='rain'||w=='storm'?1:0;const p=new THREE.Vector3(px,py,pz);P.camera.position.copy(p);P.camera.fov=fov;P.camera.updateProjectionMatrix();P.camera.lookAt(tx,ty,tz);
+ E.envT=0;E.update(.016,p,p,new THREE.Vector3(),py);T('terr',()=>terr.prime(p));T('nat',()=>nat.prime(p));city.update(p,900);water.update(p);st.update(.1,p,1);for(let i=0;i<3;i++)tr.update(.1,5,p,600,city.deckAt);G.uTime.value=5;const t=performance.now();for(let q=0;q<(window.NR||3);q++)P.render();P.r.getContext().finish();const px2=new Uint8Array(4);P.r.getContext().readPixels(0,0,1,1,6408,5121,px2);console.log('render2',(performance.now()-t).toFixed(0),'calls',P.r.info.render.calls,'tris',P.r.info.render.triangles);};
+window.ready=true;
+</script>

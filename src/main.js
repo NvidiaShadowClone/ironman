@@ -1,0 +1,141 @@
+// ARC: boot, game loop, state machine and persistence.
+import * as THREE from 'three';
+import { V, clamp, damp, lerp, smooth, easeInOut, rand } from './util.js';
+import { G } from './glsl.js';
+import { Pipeline, QUALITY, makeCloudVolume } from './renderer.js';
+import { Environment, makeNoiseTexture } from './environment.js';
+import { Terrain, HANGAR, height, waterAt, inCity } from './world/terrain.js';
+import { Colliders } from './world/colliders.js';
+import { City } from './world/city.js';
+import { Water } from './world/water.js';
+import { Nature } from './world/nature.js';
+import { Structures } from './world/structures.js';
+import { Traffic } from './world/traffic.js';
+import { Input } from './input.js';
+import { Sound } from './audio.js';
+import { FX } from './fx.js';
+import { CameraRig } from './player/camera.js';
+import { Player } from './player/player.js';
+import { DESIGNS, bakeSuit } from './player/suit.js';
+import { Combat } from './combat/combat.js';
+import { Missions } from './game/missions.js';
+import { Hud } from './game/hud.js';
+import { UI } from './game/ui.js';
+
+const KEY = 'arc.save.v1';
+const DEF_SET = { quality: 'high', auto: true, scale: 1, clouds: true, blur: 1, shake: .8, fps: false, cycle: true, weather: 'auto', difficulty: 'normal', patrols: true, sens: 1, invert: false, master: .8, sfx: .9, music: .55, voice: true };
+const DEF_SAVE = () => ({ started: false, credits: 0, design: 'vanguard', unlocked: ['vanguard'], cols: {}, up: { speed: 0, weapons: 0, armor: 0, energy: 0, missiles: 0 }, done: {}, best: {}, stats: {} });
+const params = new URLSearchParams(location.search);
+
+class Game {
+  constructor() {
+    let d = {}; try { d = JSON.parse(localStorage.getItem(KEY) || '{}'); } catch { /* storage may be blocked */ }
+    this.settings = { ...DEF_SET, ...(d.settings || {}) }; const s = DEF_SAVE(); this.save = { ...s, ...(d.save || {}) }; this.save.up = { ...s.up, ...(d.save?.up || {}) }; if (!DESIGNS.some(q => q.id === this.save.design)) this.save.design = 'vanguard';
+    if (!d.settings) this.settings.quality = this._guess(); if (params.get('q')) this.settings.quality = params.get('q');
+    this.state = 'load'; this.time = 0; this.flags = {}; this.timers = []; this.tscale = 1; this.slowT = 0; this.stopT = 0; this.cineOn = false; this.way = null; this.ft = 1 / 60; this.res = 1; this.resT = 0;
+    this.input = new Input(document.getElementById('view')); this.sound = new Sound(this.settings); this.ui = new UI(this, document.getElementById('ui'));
+  }
+  _guess() { try { const c = document.createElement('canvas').getContext('webgl2'), e = c.getExtension('WEBGL_debug_renderer_info'), r = (e ? c.getParameter(e.UNMASKED_RENDERER_WEBGL) : '').toLowerCase(); if (/swiftshader|llvmpipe|software|basic render/.test(r)) return 'low'; if (/rtx|radeon rx|radeon pro|apple m\d+ (pro|max|ultra)|gtx 1[0-9]{3}|arc/.test(r)) return 'high'; if (/apple|iris|vega|gtx/.test(r)) return 'medium'; return /intel|uhd|mali|adreno/.test(r) ? 'low' : 'medium'; } catch { return 'medium'; } }
+  persist() { try { localStorage.setItem(KEY, JSON.stringify({ settings: this.settings, save: this.save })); } catch { /* play on without saving */ } }
+  resetSave() { this.save = DEF_SAVE(); this.persist(); this.applySuit(true); }
+  design() { return DESIGNS.find(d => d.id === this.save.design); }
+  suitCols() { return this.save.cols[this.save.design] || this.design().cols; }
+
+  async load() {
+    const ui = this.ui, wait = () => new Promise(r => setTimeout(r, 0)); ui.loader(); const step = async (k, t, f) => { ui.progress(k, t); await wait(); await f(); };
+    try { await document.fonts?.load?.('600 20px Saira'); } catch { /* falls back to system font */ }
+    try { this.pipe = new Pipeline(document.getElementById('view')); } catch (e) { document.getElementById('ui').innerHTML = '<div class="err"><h1>ARC needs WebGL 2</h1><p>Turn on hardware acceleration in your browser settings, then reload.</p></div>'; throw e; }
+    const P = this.pipe; P.setQuality(this.settings.quality, 1); const sc = P.scene;
+    await step(.08, 'Charging capacitors', () => { G.uNoise.value = makeNoiseTexture(); this.env = new Environment(P); }); await step(.18, 'Condensing clouds', () => { P.cu.uVol.value = makeCloudVolume(); });
+    await step(.32, 'Raising the city', () => { this.col = new Colliders(); this.city = new City(sc, this.col); }); await step(.46, 'Filling the bay', () => { this.water = new Water(sc, P); this.terrain = new Terrain(sc); this.nature = new Nature(sc); }); await step(.55, 'Opening the hangar', () => { this.structs = new Structures(sc, this.col, this.env); this.traffic = new Traffic(sc); });
+    await step(.66, 'Forging armour', () => { this.fx = new FX(P); this.fx.sound = (...a) => this.sound.play(...a); this.cam = new CameraRig(P.camera, this.col); this.fx.onShake = (p, k) => this.cam.shakeAt(p, k); this.player = new Player(this); this.sound.cam = P.camera; this.combat = new Combat(this); this.hud = new Hud(this, document.getElementById('hud')); this.missions = new Missions(this); this.sound.onSay = t => this.hud.say(t); this._bays(); });
+    await step(.78, 'Mapping terrain', () => { this.terrain.lod = P.q.lod; this.terrain.prime(this.player.pos); this.nature.radius = P.q.trees; this.nature.prime(this.player.pos); });
+    this.env.onThunder = d => this.later(clamp(d / 700, .1, 4), () => this.sound.play('thunder', null, clamp(1.3 - d / 3200, .3, 1))); this.input.onUnlock = () => { if (this.state === 'play' && !this.mapping) this.pause(); }; this.input.onKey = (c, e) => this._key(c, e);
+    this.applySettings(true); this.env.setTime(16.9); this.env.setWeather(this.settings.weather === 'auto' ? 'clear' : this.settings.weather, true);
+    await step(.9, 'Compiling shaders', () => { this.toTitle(true); this.step(1 / 60); this.render(); }); ui.progress(1, 'Ready'); ui.loaded();
+    addEventListener('resize', () => { P.resize(); this.hud.resize(); }); document.addEventListener('visibilitychange', () => { if (document.hidden && this.state === 'play') this.pause(); }); this.ready = true;
+  }
+  /** Armour on display along the back wall. */
+  _bays() { for (const m of this.bayM || []) { this.pipe.scene.remove(m); m.geometry.dispose(); m.material.dispose(); } this.bayM = DESIGNS.map((d, i) => { const m = bakeSuit(d, false); m.material.envMap = this.env.studioEnv(); const own = this.save.unlocked.includes(d.id); if (!own) { m.material.userData.setCols(['#20262c', '#2a3138', '#1d232a', '#123']); m.material.userData.u.uGlowI.value = .1; } m.position.copy(this.structs.bays[i]); m.position.y += 1.012; m.rotation.y = Math.PI / 2; this.pipe.scene.add(m); return m; }); this.bayKey = this.save.unlocked.length; }
+
+  // --- settings / suit
+  applySettings(gfx) {
+    const s = this.settings, P = this.pipe; if (!P) return; if (gfx) { if (P.quality !== s.quality || !this.appl) this.res = 1; this.appl = 1; P.setQuality(s.quality, s.scale * (s.auto ? this.res : 1)); const q = P.q; this.env.setShadowSize(q.shadow); this.terrain.lod = q.lod; this.nature.radius = q.trees; this.water.setSSR(q.ssr); }
+    P.cloudsOn = s.clouds; P.fx.blurScale = s.blur; this.cam.scale = s.shake; this.env.auto = s.cycle; this.env.autoWeather = s.weather === 'auto'; if (s.weather !== 'auto' && this.env.weather !== s.weather) this.env.setWeather(s.weather); this.sound.volumes(); this.ui.fps.hidden = !s.fps;
+  }
+  applySuit(geo) { const p = this.player, d = this.design(); if (geo) p.rig.setDesign(d, this.suitCols()); else p.rig.mat.userData.setCols(this.suitCols()); p.applyStats(); if (this.bayKey !== this.save.unlocked.length) this._bays(); }
+
+  // --- helpers used across systems
+  say(t, force) { this.sound.say(t, force); }
+  later(t, f) { this.timers.push({ t, f }); }
+  slowmo(t) { this.slowT = t; }
+  hitstop(t) { this.stopT = t; }
+  stat(k, n = 1) { this.save.stats[k] = (this.save.stats[k] || 0) + n; }
+  reward(n, label) { this.save.credits += n; if (label) this.hud.toast(label, `+${n}`); this.saveT = 3; }
+  style(t, n) { this.reward(n, t); }
+  setWaypoint(p, label, mission) { this.way = p ? { p: V().copy(p), label, mission } : null; }
+  setWaypointXZ(x, z) { this.setWaypoint(V(x, Math.max(height(x, z), waterAt(x, z)) + 60, z)); }
+  fullscreen() { const d = document.documentElement; if (document.fullscreenElement) document.exitFullscreen?.(); else d.requestFullscreen?.().then(() => navigator.keyboard?.lock?.(['KeyW', 'KeyS', 'KeyD', 'KeyA', 'KeyR', 'KeyF', 'KeyE', 'KeyT'])).catch(() => { }); }
+
+  // --- state changes
+  toTitle(first) {
+    this.state = 'title'; this.mapping = false; this.input.enabled = false; this.input.unlock(); this.input.reset(); this.missions.stop(); this.combat.clear(); this.missions.posts = {}; this.hud.on = false; this.way = null; this.player.teleport(V(HANGAR.x - 8, HANGAR.y + .55 + 1.012, HANGAR.z), Math.PI / 2); const p = this.player; p.dead = false; p.asm = null; p.suit = true; p.rig.setAssembly(1); p.armor = p.maxArmor; p.posing = 'suitup'; this.cineOn = true; this.cineHud = false; this.tt = 0; this.ui.hint.hidden = true; this.ui.open('title'); if (!first) this.persist();
+  }
+  begin() { this.save.started = true; this.persist(); this.ui.close(); this.input.enabled = true; this.input.lock(); this.sound.start(); this.state = 'cine'; this.ct = 0; this.cineOn = true; const p = this.player; p.suit = false; p.rig.setAssembly(0); p.posing = 'suitup'; this.lockN = 0; this.skip = document.createElement('div'); this.skip.className = 'skip'; this.skip.textContent = 'Space to skip'; this.ui.root.append(this.skip); this.said = 0; }
+  _endCine() { this.skip?.remove(); this.skip = null; const p = this.player; p.rig.setAssembly(1); p.suit = true; p.armor = p.maxArmor; p.energy = p.maxEnergy; p.posing = null; p.asmFace = 0; p.lookLock = 0; this.cam.cine = null; this.cineOn = false; this.cineHud = false; this.structs.armPose(0); this.state = 'play'; p.yaw = Math.PI / 2; p.pitch = 0; if (!this.hud.on) this.hud.start(); this.input.end(); if (!this.save.done.first) this.later(1.2, () => { if (!this.missions.cur && this.state === 'play') this.missions.start('first'); }); else this.say('Welcome back. The sky is yours.', true); }
+  pause() { if (this.state !== 'play') return; this.state = 'pause'; this.input.enabled = false; this.input.reset(); this.input.unlock(); this.sound.suspend(true); this.ui.open('pause'); }
+  resume() { this.ui.close(); this.state = 'play'; this.mapping = false; this.input.enabled = true; this.input.reset(); this.input.lock(); this.sound.suspend(false); }
+  openMap() { this.mapping = true; this.state = 'pause'; this.input.enabled = false; this.input.reset(); this.input.unlock(); this.sound.suspend(true); this.ui.open('map'); }
+  async toHangar(msg) { const ui = this.ui; ui.fade.classList.add('on'); await new Promise(r => setTimeout(r, 460)); ui.close(); this.missions.stop(); this.combat.clear(); const p = this.player; p.dead = false; p.asm = null; p.suit = true; p.rig.setDesign(this.design(), this.suitCols()); p.rig.setAssembly(1); p.applyStats(); p.armor = p.maxArmor; p.energy = p.maxEnergy; p.teleport(V(HANGAR.x + 2, HANGAR.y + 1.2, HANGAR.z), Math.PI / 2); this.pipe.fx.damage = 0; this.terrain.prime(p.pos); if (this.state !== 'play') this.resume(); ui.fade.classList.remove('on'); if (msg) this.say(msg, true); this.persist(); }
+  pilotDown() { const p = this.player; if (p.dead) return; p.dead = true; p.vel.set(0, 0, 0); p.asm = null; this.sound.play('land', p.pos, 1); this.cam.shake(.6); this.fx.dust(p.feet(), 1, 12, 5); this.missions.cur && this.missions.fail('Pilot down.'); this.stat('downs'); this.later(1.1, () => this.toHangar('Recovery drone got to you in time. Try not to do that again.')); }
+  _key(c) {
+    if (this.state === 'cine' && (c === 'Space' || c === 'Enter' || c === 'Escape')) { if (this.ct > .4) this._endCine(); return; }
+    if (c === 'Escape') { if (this.state === 'play') this.pause(); else if (this.state === 'pause') { if (this.ui.kind === 'pause' || this.ui.kind === 'map') this.resume(); else this.ui.back(); } else if (this.state === 'title' && this.ui.kind !== 'title') this.ui.back(); return; }
+    if (c === 'KeyM') { if (this.state === 'play') this.openMap(); else if (this.state === 'pause' && this.ui.kind === 'map') this.resume(); }
+    if (this.state !== 'play') return; if (c === 'KeyC') { this.cam.mode ^= 1; this.sound.play('servo'); } if (c === 'Enter' && this.missions.near && !this.missions.cur) this.missions.start(this.missions.near.id); if (c === 'KeyP') this.fullscreen();
+  }
+
+  // --- cinematics
+  _title(dt) { this.tt += dt; const t = this.tt, g = V(HANGAR.x - 8, HANGAR.y + 1.55, HANGAR.z), pr = this.ui.kind === 'armory' ? 1 : 0; this.tk = damp(this.tk || 0, pr, 3, dt); const a = .10 + Math.sin(t * .13) * .42 + this.tk * Math.sin(t * .5) * .5, r = lerp(3.5, 3.9, this.tk), F = V(Math.cos(a), 0, Math.sin(a)), R = V(-F.z, 0, F.x); this.cam.cine = { pos: V().copy(g).addScaledVector(F, r).add(V(0, .25 + Math.sin(t * .2) * .12, 0)), look: V().copy(g).addScaledVector(R, .95).add(V(0, .08, 0)), fov: 40 }; this.player.lookLock = 1; }
+  _pauseCam(dt) { // armoury opened mid-flight: orbit the suit where it is
+    this.tt = (this.tt || 0) + dt; const p = this.player.pos, a = this.player.bodyYaw + .5 + Math.sin(this.tt * .35) * .9, F = V(Math.sin(a), .1, Math.cos(a)), R = V(F.z, 0, -F.x); const o = V().copy(p).addScaledVector(F, 3.6); const h = this.col.ray(V().copy(p), F.clone().normalize(), 4, true); if (h) o.copy(p).addScaledVector(F, Math.max(1.4, h.t - .3)); this.cam.cine = { pos: o, look: V().copy(p).addScaledVector(R, .95).add(V(0, .15, 0)), fov: 42 }; }
+  _cine(dt) {
+    this.ct += dt; const t = this.ct, p = this.player, g = V(HANGAR.x - 8, HANGAR.y + 1.55, HANGAR.z), S = this.structs; const line = (i, at, s) => { if (this.said === i && t > at) { this.said++; this.say(s, true); } }; line(0, .5, 'Good evening, pilot. Bringing the frame to you.'); line(1, 5.2, 'Plates locking. Hold still.'); line(2, 9.0, 'Seal confirmed. Handing you the sky.');
+    const reach = smooth(.6, 2.4, t) * (1 - smooth(8.2, 9.8, t)); S.armPose(reach, t); const k = clamp((t - 2.0) / 6.0), n = p.rig.setAssembly(k, 4); if (n > this.lockN) { this.lockN = n; this.sound.play('clank', p.pos); if (n % 2) this.sound.play('servo', p.pos); this.cam.shake(.05); const a = S.arms[n % 4]; this.fx.sparks(a.j3.localToWorld(V(0, .6, 0)), 9, 5, [1.2, 2.2, 4]); } if (k >= 1 && !p.suit) { p.suit = true; this.sound.play('boot'); this.fx.light(p.pos, [.4, .7, 1], 260, .6, 16); this.fx.ring(p.feet(), 4, V(0, 1, 0), [.5, 1, 2], .7); }
+    let pos, look, fov; if (t < 2.6) { const q = easeInOut(t / 2.6); pos = V().copy(g).add(V(lerp(6.5, 3.6, q), lerp(1.8, -.5, q), lerp(3.6, 1.6, q))); look = V().copy(g).add(V(0, lerp(.4, .05, q), 0)); fov = 42; } else if (t < 6.4) { const a = .42 + (t - 2.6) * .52; pos = V().copy(g).add(V(Math.cos(a) * 2.9, -.55 + (t - 2.6) * .34, Math.sin(a) * 2.9)); look = V().copy(g).add(V(0, -.35 + (t - 2.6) * .17, 0)); fov = 40; } else if (t < 9.2) { const q = easeInOut((t - 6.4) / 2.8), a = lerp(-.75, -.05, q); pos = V().copy(g).add(V(Math.cos(a) * lerp(1.9, 1.05, q), .38, Math.sin(a) * lerp(1.9, 1.05, q))); look = V().copy(g).add(V(0, lerp(.1, .29, q), 0)); fov = 36; } else { const q = easeInOut((t - 9.2) / 2.2); const a = lerp(-.05, Math.PI, q); pos = V().copy(g).add(V(Math.cos(a) * lerp(1.05, 3.7, q), lerp(.38, .62, q), Math.sin(a) * lerp(1.05, 3.7, q) + Math.sin(q * Math.PI) * -1.3)); look = V().copy(g).add(V(lerp(0, 4, q), lerp(.29, .4, q), 0)); fov = lerp(36, 62, q); if (!this.hud.on) { this.hud.start(); } this.cineHud = true; }
+    this.cam.cine = { pos, look, fov }; p.lookLock = 1; if (t > 11.5) this._endCine();
+  }
+
+  // --- frame
+  step(real) {
+    const P = this.player, inp = this.input, st = this.state; this.time += real; let dt = real; if (this.stopT > 0) { this.stopT -= real; dt *= .06; } else if (this.slowT > 0) { this.slowT -= real; dt *= .28; } G.uTime.value += st === 'pause' ? 0 : dt; inp.fx = inp.mx; inp.fy = inp.my;
+    for (const t of this.timers) t.t -= st === 'pause' ? 0 : dt; const due = this.timers.filter(t => t.t <= 0); if (due.length) { this.timers = this.timers.filter(t => t.t > 0); for (const t of due) t.f(); }
+    if (st === 'pause') { if (this.ui.kind === 'armory') { this._pauseCam(real); if (!P.suit) P.rig.setAssembly(P.asm ? P.asm.t : 0); this.cam.update(real, P); } else if (this.cam.cine) { this.cam.cine = null; this.cam.update(real, P); } this.env.update(0.0001, P.pos, this.pipe.camera.position, V(), P.pos.y); return; }
+    if (this.cam.cine && st === 'play') this.cam.cine = null; if (st === 'title') this._title(dt); else if (st === 'cine') this._cine(dt); const ctl = st === 'play';
+    P.update(dt, inp, ctl); this.cam.update(dt, P); this.pipe.camera.updateMatrixWorld(); this.pipe.camera.matrixWorldInverse.copy(this.pipe.camera.matrixWorld).invert(); this.combat.update(dt, inp, ctl); if (ctl) { this.missions.update(dt); if (P.speed > (this.save.stats.top || 0)) this.save.stats.top = P.speed; }
+    if (this.way && ctl && P.pos.distanceTo(this.way.p) < (this.way.mission ? 160 : 45)) { const m = this.way.mission; this.way = null; if (m) this.missions.start(m); else this.sound.play('lockdone'); }
+    const cp = this.pipe.camera.position, inside = P.pos.x > HANGAR.x - 31 && P.pos.x < HANGAR.x + 21 && Math.abs(P.pos.z - HANGAR.z) < 19 && P.pos.y < HANGAR.y + 14 && P.pos.y > HANGAR.y - 2; this.inside = damp(this.inside || 0, inside ? 1 : 0, 4, dt); this.env.indoor = inside ? 1 : 0; P.rig.mat.envMap = inside ? this.env.studioEnv() : null; P.rig.mat.envMapIntensity = inside ? 1 : 1;
+    this.env.update(dt, P.pos, cp, P.vel, P.pos.y); this.terrain.update(P.pos); this.nature.update(P.pos); this.city.update(cp, this.pipe.q.detail); this.water.update(cp); this.structs.update(dt, cp, this.time); this.traffic.update(dt, this.time, P.pos, 0, this.city.deckAt); this.fx.update(dt, this.col);
+    // sound bed
+    const alt = P.altNow ?? 50, ci = inCity(P.pos.x, P.pos.z) ? 1 - smooth(60, 500, P.pos.y) : 0, sea = P.pos.z > 1000 ? 1 - smooth(20, 220, P.pos.y) : 0; this.sound.flight({ thrust: P.thrust, speed: P.speed, boost: P.boosting ? 1 : 0, alt: P.pos.y, city: ci * (1 - this.inside), sea, rain: G.uRain.value * (1 - this.inside * .7) * (P.pos.y < 1500 ? 1 : 0), shield: P.shK, beam: this.combat.cannonT > 0 ? 1 : 0, charge: Math.max(this.combat.charge / 1.2, this.combat.cannon), inside: this.inside }); void alt;
+    let near = 0; for (const e of this.combat.enemies) { const d = e.pos.distanceTo(P.pos); if (d < 900) near = Math.max(near, e.stat.boss ? 1 : .8); } this.sound.music(near || (this.missions.cur ? .4 : 0), dt); if (this.saveT > 0 && (this.saveT -= real) <= 0) this.persist();
+    // screen effects
+    const f = this.pipe.fx, S = P.speed; f.speed = smooth(130, 460, S) * this.settings.blur; f.flash = Math.max(0, f.flash - dt * .6); f.damage = damp(f.damage, P.suit ? Math.max(P.hitFlash * .5, smooth(.35, .08, P.armor / P.maxArmor) * (.35 + .12 * Math.sin(this.time * 5))) : 0, 10, dt); f.aberration = smooth(200, 450, S) * .008 + this.cam.trauma * .012; f.helmet = damp(f.helmet, this.cam.mode && !this.cam.cine ? 1 : 0, 9, dt); f.water = cp.y < waterAt(cp.x, cp.z) - .2 ? 1 : 0; f.focus = this.cam.cine ? 40 : Math.max(3, this.cam.bd + 2.2);
+    if (f.water && !this.under) this.sound.play('land', null, .3); this.under = f.water;
+  }
+  render() {
+    const P = this.pipe, u = P.mFinal.uniforms, c = P.camera, s = V().copy(G.uSunDir.value).multiplyScalar(1000).add(c.position), v = s.clone().project(c), on = v.z < 1 && Math.abs(v.x) < 1.1 && Math.abs(v.y) < 1.1 && G.uSunDir.value.y > 0; u.uSunUv.value.set(v.x * .5 + .5, v.y * .5 + .5); const vis = on && !this.env.indoor && G.uCover.value < .62 && !this.col.ray(c.position, G.uSunDir.value, 900, true) ? 1 : 0; u.uSunVis.value = damp(u.uSunVis.value, vis, 10, .016); u.uRainL.value = damp(u.uRainL.value, G.uRain.value * (this.env.indoor ? 0 : 1) * (c.position.y < 1500 ? 1 : 0) * (this.cam.mode ? 1 : .5), 2, .016); u.uExposure.value = damp(u.uExposure.value, lerp(1, 1.55, G.uNight.value) * lerp(1, .92, this.inside || 0), 2, .016);
+    P.render({ water: !(this.inside > .9 && this.cam.cine) && true });
+  }
+  frame(now) {
+    const real = Math.min(.05, Math.max(.001, (now - (this.last || now - 16)) / 1000)); const raw = now - (this.last || now - 16); this.last = now; this.step(real); this.render(); this.hud.draw(this.state === 'pause' ? 0 : real); this.input.end(); this.ui.hint.hidden = !(this.state === 'play' && !this.input.locked && !this.input.free);
+    // adaptive resolution
+    this.ft = lerp(this.ft, clamp(raw / 1000, .004, .1), .05); if (this.settings.fps && (this.fpsT = (this.fpsT || 0) - real) < 0) { this.fpsT = .4; const i = this.pipe.r.info.render; this.ui.fps.textContent = `${Math.round(1 / this.ft)} fps   ${this.pipe.W}×${this.pipe.H}   ${i.calls} calls   ${(i.triangles / 1e6).toFixed(2)}M tris`; }
+    if (this.settings.auto && this.state === 'play' && !document.hidden && (this.resT += real) > 2.5) { let r = this.res; if (this.ft > 1 / 50) r = Math.max(.55, r - .12); else if (this.ft < 1 / 58 && this.resUp !== false) r = Math.min(1, r + .06); if (Math.abs(r - this.res) > .01) { if (r > this.res) this.upN = (this.upN || 0) + 1; if (this.upN > 4) this.resUp = false; this.res = r; this.pipe.setScale(this.settings.scale * r); } this.resT = 0; }
+  }
+  run() { const loop = t => { requestAnimationFrame(loop); this.frame(t); }; requestAnimationFrame(loop); }
+}
+
+const game = new Game(); window.ARC = game;
+game.load().then(() => { if (params.get('auto') !== '0') game.run(); }).catch(e => { console.error(e); });
+void THREE; void QUALITY; void rand;
