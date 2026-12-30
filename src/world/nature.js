@@ -3,7 +3,7 @@ import * as THREE from 'three';
 import { noise, V, rng, weld, mergeGeos, TAU, smooth } from '../util.js';
 import { patch, LAYER, fxMat } from '../glsl.js';
 import { PBR, AO_FRAG } from './pbr.js';
-import { height, inCity, LAKE, PADS, CITY, PITCH, karst, riverZ, RIVER_Y } from './terrain.js';
+import { height, inCity, LAKE, PADS, slabAt, karst, riverZ, RIVER_Y } from './terrain.js';
 import { emergent, understorey, palm, vines, fern, oak, fir, sharedLeaf } from './foliage.js';
 
 const CELL = 220, CAP = 120;
@@ -39,7 +39,7 @@ export class Nature {
     const max = k === 2 ? 26 : CAP;
     for (let a = 0; a < max; a++) {
       const x = x0 + r() * CELL, z = z0 + r() * CELL;
-      if (Math.abs(x) < CITY.x1 * PITCH + 60 && z > CITY.z0 * PITCH - 60 && z < CITY.z1 * PITCH + 250) continue;
+      if (slabAt(x, z) < 20) continue;
       if (k !== 2 && noise(x / 210 + 5, z / 210) + noise(x / 800, z / 800) * .8 < -.12 + r() * .2) continue;
       const h = height(x, z); if (h < 9 || h > 830 + r() * 60 || (h < LAKE.y + 2.5 && Math.hypot(x - LAKE.x, z - LAKE.z) < LAKE.r + 60)) continue;
       if (Math.abs(height(x + 3, z) - h) + Math.abs(height(x, z + 3) - h) > 4.2) continue;
@@ -62,7 +62,7 @@ export class Nature {
     for (let a = 0; a < 430; a++) {
       const x = x0 + r() * CELL, z = z0 + r() * CELL, h = height(x, z); if (h < 9 || h > 760) continue;
       const water = Math.hypot(x - LAKE.x, z - LAKE.z) < LAKE.r + 60 ? LAKE.y : Math.abs(z - riverZ(x)) < 130 ? RIVER_Y : 0; if (h < water + 1.5) continue;
-      if (Math.abs(x) < CITY.x1 * PITCH + 60 && z > CITY.z0 * PITCH - 60 && z < CITY.z1 * PITCH + 250) continue;
+      if (slabAt(x, z) < 20) continue;
       if (PADS.some(p => Math.hypot(x - p.x, z - p.z) < p.r + 26)) continue;
       const gx = height(x + 3, z) - h, gz = height(x, z + 3) - h, sl = Math.hypot(gx, gz) / 3; q.setFromAxisAngle(up, r() * TAU);
       if (sl > 1.25) { // cliffs: vines where it is steep, shrubs clinging to the rest

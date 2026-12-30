@@ -3,7 +3,8 @@ import * as THREE from 'three';
 import { rng, noise, weld, V, clamp, smooth, mergeGeos, TAU } from '../util.js';
 import { patch, NOISE_FN, LAYER, fxMat, G } from '../glsl.js';
 import { oak, sharedLeaf } from './foliage.js';
-import { CITY, PITCH, ROAD, height, BRIDGE } from './terrain.js';
+import { CITY, SOUTH, DISTRICTS, PITCH, ROAD, height, BRIDGE } from './terrain.js';
+import { Tower, TOWER } from './tower.js';
 
 const box = (() => { const g = new THREE.BoxGeometry(1, 1, 1); g.translate(0, .5, 0); g.deleteAttribute('uv'); return g; })();
 const cyl = (() => { const g = new THREE.CylinderGeometry(.5, .5, 1, 28, 1); g.translate(0, .5, 0); g.deleteAttribute('uv'); return g; })();
@@ -109,13 +110,22 @@ export class PartBuilder {
       mesh.matrixAutoUpdate = false; mesh.userData = { detail: c.detail, c: mesh.boundingSphere.center, r: mesh.boundingSphere.radius };
       this.scene.add(mesh); this.meshes.push(mesh);
     }
+    // far version: every 4 x 4 cells of plain masses joined into one instanced mesh per shape, so a distant district is a handful of draw calls
+    this.super = []; const S = new Map(), K = 4; for (const m of this.meshes) { const u = m.userData, k = `${Math.floor(u.c.x / this.cell / K)},${Math.floor(u.c.z / this.cell / K)}`; let s = S.get(k); if (!s) S.set(k, s = { near: [], shape: { b: [], c: [] } }); s.near.push(m); if (!u.detail) s.shape[m.material === this.mats.c ? 'c' : 'b'].push(m); }
+    for (const s of S.values()) { const bb = new THREE.Box3(); for (const m of s.near) bb.expandByPoint(V(u3(m, -1, 0), 0, u3(m, -1, 2))).expandByPoint(V(u3(m, 1, 0), u3(m, 1, 1), u3(m, 1, 2))); s.c = bb.getBoundingSphere(new THREE.Sphere()); s.bb = bb; s.far = [];
+      for (const h of ['b', 'c']) { const l = s.shape[h]; if (!l.length) continue; const n = l.reduce((a, m) => a + m.count, 0), g = (h === 'c' ? cyl : box).clone(), A = new Float32Array(n * 16), a4 = new Float32Array(n * 4), a3 = new Float32Array(n * 3); let o = 0; for (const m of l) { A.set(m.instanceMatrix.array, o * 16); a4.set(m.geometry.attributes.aS.array, o * 4); a3.set(m.geometry.attributes.aC.array, o * 3); o += m.count; }
+        // keep what still shows from two kilometres away
+        const keep = []; for (let i = 0; i < n; i++) { const w = Math.abs(A[i * 16]), y = A[i * 16 + 5], d = Math.abs(A[i * 16 + 10]); if (Math.max(w, d) > 8 && y > 2 || y > 26) keep.push(i); } const N = keep.length; if (!N) continue; const f = new THREE.InstancedMesh(g, this.mats[h], N), F4 = new Float32Array(N * 4), F3 = new Float32Array(N * 3); keep.forEach((i, q) => { f.instanceMatrix.array.set(A.subarray(i * 16, i * 16 + 16), q * 16); F4.set(a4.subarray(i * 4, i * 4 + 4), q * 4); F3.set(a3.subarray(i * 3, i * 3 + 3), q * 3); });
+        g.setAttribute('aS', new THREE.InstancedBufferAttribute(F4, 4)); g.setAttribute('aC', new THREE.InstancedBufferAttribute(F3, 3)); f.boundingSphere = s.c.clone(); f.matrixAutoUpdate = false; f.visible = false; f.receiveShadow = true; this.scene.add(f); s.far.push(f); }
+      this.super.push(s); }
     this.cells.clear();
   }
   cull(p, detailDist) {
-    for (const m of this.meshes) if (m.userData.detail) m.visible = m.userData.c.distanceTo(p) - m.userData.r < detailDist;
+    for (const s of this.super) { const d = s.bb.distanceToPoint(p); s.isFar = s.isFar ? d > 1850 : d > 2000; for (const m of s.far) m.visible = s.isFar; for (const m of s.near) m.visible = !s.isFar && (!m.userData.detail || m.userData.c.distanceTo(p) - m.userData.r < detailDist); }
   }
 }
 
+const u3 = (m, s, a) => m.userData.c.getComponent(a) + s * m.userData.r;
 const GLASS = [[.20, .34, .46], [.13, .20, .27], [.30, .40, .45], [.36, .30, .22], [.12, .28, .30], [.24, .28, .40], [.42, .46, .50]];
 const STONE = [[.52, .49, .44], [.40, .37, .34], [.60, .58, .55], [.46, .34, .26], [.36, .20, .15], [.33, .33, .35], [.56, .50, .40]];
 
@@ -128,8 +138,8 @@ export class City {
     this.parts = new PartBuilder(scene, this.mats);
     this.roofs = [];                         // rooftop spawn points
     const r = this.r = rng(1977);
-    for (let i = CITY.x0; i < CITY.x1; i++) for (let j = CITY.z0; j < CITY.z1; j++) this._block(i, j, r);
-    this._bridge();
+    for (const D of DISTRICTS) for (let i = D.x0; i < D.x1; i++) for (let j = D.z0; j < D.z1; j++) this._block(i, j, r);
+    this._bridge(); this.tower = new Tower(scene, col); LANDMARKS.stark = V(TOWER.x, TOWER.y + 562, TOWER.z);
     this.parts.build();
     this._props();
     this._ads();
@@ -141,7 +151,8 @@ export class City {
   }
   _hmax(x, z) {
     const g = (cx, cz, s, h) => h * Math.exp(-((x - cx) ** 2 + (z - cz) ** 2) / (s * s));
-    return 26 + g(60, -180, 520, 300) + g(-980, 420, 330, 150) + g(1050, -900, 340, 170) + g(900, 620, 300, 95) + g(-900, -1050, 360, 80);
+    return 34 + g(60, -180, 540, 300) + g(-65, 325, 260, 70) + g(-1060, 420, 360, 185) + g(1050, -900, 360, 230) + g(980, 560, 320, 150) + g(-950, -1050, 380, 165) + g(2000, -260, 400, 270) + g(1750, -1550, 400, 185) + g(250, -1650, 440, 210) + g(-1500, -1650, 340, 120) + g(1950, 750, 300, 120)
+      + g(300, 3480, 420, 290) + g(-820, 3780, 330, 170) + g(1150, 3900, 330, 160);
   }
   _block(i, j, r) {
     const cx = (i + .5) * PITCH, cz = (j + .5) * PITCH, in_ = PITCH - ROAD - 9;
@@ -150,7 +161,8 @@ export class City {
     if (this._isPark(i, j)) return;
     if (i === 0 && j === -2) return this._spire(cx, cz);
     if (i === -2 && j === -3) return this._twin(cx, cz, r);
-    if (i === 3 && j === 0) return this._terrace(cx, cz, r);
+    if (i === 3 && j === 0) return this._terrace(cx, cz, r); if (i === 13 && j === -5) return this._terrace(cx, cz, r); if (i === 17 && j === -2) return this._twin(cx, cz, r, 1); if (i === 2 && j === 26) return this._spire(cx, cz, .74);
+    if (Math.abs(cx - TOWER.x) < 5 && Math.abs(cz - TOWER.z) < 5) return;                 // Stark Industries stands here
     const H = this._hmax(cx, cz);
     const n = H > 190 ? (r() < .55 ? 1 : 2) : H > 80 ? 2 : (r() < .5 ? 2 : 3);
     const s = in_ / n;
@@ -221,10 +233,10 @@ export class City {
     if (t > .55) for (const a of [-1, 1]) for (const b of [-1, 1]) this.parts.add('b', x + a * w / 2, y, z + b * d / 2, 1.5, h, 1.5, metal, [9, seed, 0, 0]);
     if (r() < .13) this.parts.add('b', x, y + h - 1.4, z, w + .5, .5, d + .5, r() < .5 ? [.2, .55, 1] : [1, .45, .15], [10, seed, 0, 0]);
   }
-  _spire(x, z) { // Meridian Spire: 520 m landmark
+  _spire(x, z, K = 1) { // Meridian Spire: 520 m landmark
     const y = CITY.y, m = [.42, .45, .50], g = [.24, .36, .50]; let w = 74, top = y;
     this.P('b', x, y, z, 92, 14, 92, m, [3, .2, .5, 0]); top += 14;
-    const H = [95, 80, 70, 58, 44];
+    const H = [95, 80, 70, 58, 44].map(h => h * K);
     H.forEach((h, k) => {
       this.P('b', x, top, z, w, h, w * .62, g, [0, .31, .42, top - y]); this.P('b', x, top, z, w * .62, h * 1.06, w, g, [0, .37, .42, top - y]);
       for (const a of [-1, 1]) for (const b of [-1, 1]) this.parts.add('b', x + a * w * .31, top, z + b * w * .31, 3, h * 1.1, 3, m, [9, 0, 0, 0]);
@@ -233,16 +245,16 @@ export class City {
     });
     this.P('c', x, top, z, 12, 40, 12, m, [9, 0, 0, 0]); this.P('c', x, top + 40, z, 4, 62, 4, m, [9, 0, 0, 0]); this.parts.add('c', x, top + 102, z, 1.2, 30, 1.2, m, [9, 0, 0, 0]);
     this.parts.add('b', x, top + 131, z, 2, 2, 2, [1, .1, .05], [12, .1, 0, 0]); this.parts.add('c', x, top + 38, z, 14, 1, 14, [.3, .7, 1], [10, 0, 0, 0]);
-    LANDMARKS.spire = V(x, top + 134, z);
+    if (K === 1) LANDMARKS.spire = V(x, top + 134, z);
   }
-  _twin(x, z, r) { // twin towers joined by a sky bridge
+  _twin(x, z, r, again) { // twin towers joined by a sky bridge
     const m = [.4, .42, .46], g = [.16, .30, .36];
     this.P('b', x, CITY.y, z, 96, 12, 60, m, [3, .5, .5, 0]);
     for (const s of [-1, 1]) { this.P('c', x + s * 29, CITY.y + 12, z, 36, 285, 36, g, [0, .6 + s * .1, .4, 12]); this.P('c', x + s * 29, CITY.y + 297, z, 28, 16, 28, g, [0, .6, .5, 297]);
       for (let k = 1; k < 8; k++) this.parts.add('c', x + s * 29, CITY.y + 12 + k * 36, z, 37.4, 1, 37.4, m, [9, 0, 0, 0]);
       this.parts.add('c', x + s * 29, CITY.y + 313, z, 29, .8, 29, [.3, 1, .85], [10, 0, 0, 0]); }
     this.P('b', x, CITY.y + 178, z, 40, 9, 12, m, [2, .4, .8, 178]); this.P('b', x, CITY.y + 262, z, 40, 9, 12, m, [2, .4, .8, 262]);
-    LANDMARKS.twin = V(x, CITY.y + 200, z);
+    if (!again) LANDMARKS.twin = V(x, CITY.y + 200, z);
   }
   _terrace(x, z, r) { // stepped green tower
     const m = [.62, .60, .56];
@@ -252,7 +264,7 @@ export class City {
   }
   _bridge() {
     const { x, z0, z1, deck } = BRIDGE, steel = [.50, .17, .11], con = [.42, .42, .42];
-    const L = z1 - z0; this.deckAt = z => CITY.y + (deck - CITY.y) * smooth(z0, z0 + 330, z) - (deck - 20) * smooth(z1 - 260, z1, z);
+    const L = z1 - z0; this.deckAt = z => CITY.y + (deck - CITY.y) * smooth(z0, z0 + 330, z) - (deck - CITY.y) * smooth(z1 - 300, z1, z);
     for (let z = z0; z < z1; z += 10) { const y = this.deckAt(z + 5); this.parts.add('b', x, y - 2.4, z + 5, 26, 2.4, 10.05, [.09, .09, .1], [9, .5, 0, 0]); this.col.add(x, y - 2.4, z + 5, 26, 2.4, 10.1, 'bridge');
       for (const s of [-1, 1]) { this.parts.add('b', x + s * 13, y - 2.6, z + 5, 1, 3.9, 10.05, steel, [9, .5, 0, 0]); this.parts.add('b', x + s * 4.4, y + .02, z + 3, .22, .03, 4, [.8, .8, .8], [9, .5, 0, 0], true); }
       this.parts.add('b', x, y + .02, z + 5, .25, .03, 10, [.8, .55, .1], [9, .5, 0, 0], true);
@@ -276,13 +288,15 @@ export class City {
     const M = 3, sec = new Map(), r = rng(44);
     const put = (t, x, z, yaw, s = 1) => { const k = Math.floor(x / 390) + ',' + Math.floor(z / 390); let c = sec.get(k); if (!c) sec.set(k, c = { lamp: [], sig: [], tree: [] }); c[t].push([x, z, yaw, s]); };
     const sp = PITCH / M; this.lamps = [];
-    for (let i = CITY.x0; i <= CITY.x1; i++) for (let j = CITY.z0; j < CITY.z1; j++) for (let k = 0; k < M; k++) { const x = i * PITCH, z = j * PITCH + (k + .5) * sp;
+    for (const D of DISTRICTS) {
+    for (let i = D.x0; i <= D.x1; i++) for (let j = D.z0; j < D.z1; j++) for (let k = 0; k < M; k++) { const x = i * PITCH, z = j * PITCH + (k + .5) * sp;
       put('lamp', x + 13.4, z, Math.PI, 1); put('lamp', x - 13.4, z, 0, 1); if (r() < .7) put('tree', x + 15.2, z + sp / 2 - 8 + 4, r() * 6, .8 + r() * .5); if (r() < .7) put('tree', x - 15.2, z + sp / 2 - 6, r() * 6, .8 + r() * .5); }
-    for (let j = CITY.z0; j <= CITY.z1; j++) for (let i = CITY.x0; i < CITY.x1; i++) for (let k = 0; k < M; k++) { const z = j * PITCH, x = i * PITCH + (k + .5) * sp;
+    for (let j = D.z0; j <= D.z1; j++) for (let i = D.x0; i < D.x1; i++) for (let k = 0; k < M; k++) { const z = j * PITCH, x = i * PITCH + (k + .5) * sp;
       put('lamp', x, z + 13.4, Math.PI / 2, 1); put('lamp', x, z - 13.4, -Math.PI / 2, 1); if (r() < .6) put('tree', x + sp / 2 - 6, z + 15.2, r() * 6, .8 + r() * .5); }
-    for (let i = CITY.x0; i <= CITY.x1; i++) for (let j = CITY.z0; j <= CITY.z1; j++) { const x = i * PITCH, z = j * PITCH; put('sig', x + 13, z + 13, Math.PI, 1); put('sig', x - 13, z - 13, 0, 1); put('sig', x + 13, z - 13, Math.PI / 2, 1); put('sig', x - 13, z + 13, -Math.PI / 2, 1); }
+    for (let i = D.x0; i <= D.x1; i++) for (let j = D.z0; j <= D.z1; j++) { const x = i * PITCH, z = j * PITCH; put('sig', x + 13, z + 13, Math.PI, 1); put('sig', x - 13, z - 13, 0, 1); put('sig', x + 13, z - 13, Math.PI / 2, 1); put('sig', x - 13, z + 13, -Math.PI / 2, 1); }
     // parks get dense trees
-    for (let i = CITY.x0; i < CITY.x1; i++) for (let j = CITY.z0; j < CITY.z1; j++) if ((i >= -3 && i <= 0 && j >= 3 && j <= 4) || this._isPark(i, j)) for (let k = 0; k < 26; k++) put('tree', (i + .5) * PITCH + (r() - .5) * 92, (j + .5) * PITCH + (r() - .5) * 92, r() * 6, 1 + r() * .9);
+    for (let i = D.x0; i < D.x1; i++) for (let j = D.z0; j < D.z1; j++) if (!(i === -1 && j === 2) && ((i >= -3 && i <= 0 && j >= 3 && j <= 4) || this._isPark(i, j))) for (let k = 0; k < 26; k++) put('tree', (i + .5) * PITCH + (r() - .5) * 92, (j + .5) * PITCH + (r() - .5) * 92, r() * 6, 1 + r() * .9);
+    }
     const part = (g, c, e = 0) => { const n = g.attributes.position.count, a = new Float32Array(n * 4); for (let i = 0; i < n; i++) a.set([...c, e], i * 4); g.deleteAttribute('uv'); g.setAttribute('aV', new THREE.BufferAttribute(a, 4)); return g; };
     const cy = (a, b, h, x, y, z, s = 8) => new THREE.CylinderGeometry(a, b, h, s).translate(x, y + h / 2, z), bx = (a, b, c, x, y, z) => new THREE.BoxGeometry(a, b, c).translate(x, y, z);
     const gm = [.10, .11, .12];
@@ -312,8 +326,8 @@ if(vV.a>2.5)totalEmissiveRadiance+=vV.rgb*3.*go;else if(vV.a>1.5)totalEmissiveRa
       c.save(); c.beginPath(); c.rect(x, y, 512, 256); c.clip(); c.globalAlpha = .28; c.strokeStyle = fg; c.lineWidth = 14; for (let k = 0; k < 7; k++) { c.beginPath(); c.arc(x + 420, y + 210, 40 + k * 44, 0, TAU); c.stroke(); } c.globalAlpha = 1; c.restore();
       c.fillStyle = fg; c.font = '800 74px Saira, sans-serif'; c.fillText(t, x + 30, y + 128, 450); c.font = '500 36px Saira, sans-serif'; c.fillText(s, x + 32, y + 182, 440); });
     const tex = new THREE.CanvasTexture(cv); tex.colorSpace = THREE.SRGBColorSpace; tex.anisotropy = 4;
-    const r = rng(7), towers = this.col.boxes.filter(b => b.tag === 'building' && b.y1 - b.y0 > 34 && b.x1 - b.x0 > 20 && Math.abs(b.x0) < 700 && b.z0 > -900 && b.z1 < 700 && b.y0 < 40);
-    const n = Math.min(46, towers.length), g = new THREE.InstancedBufferGeometry(), pl = new THREE.PlaneGeometry(1, 1); g.index = pl.index; g.attributes.position = pl.attributes.position; g.attributes.uv = pl.attributes.uv;
+    const r = rng(7), towers = this.col.boxes.filter(b => b.tag === 'building' && b.y1 - b.y0 > 34 && b.x1 - b.x0 > 20 && b.y0 < 40 && b.y1 - b.y0 < 330 && !(Math.abs((b.x0 + b.x1) / 2 - TOWER.x) < 52 && Math.abs((b.z0 + b.z1) / 2 - TOWER.z) < 52) && this._hmax((b.x0 + b.x1) / 2, (b.z0 + b.z1) / 2) > 110);
+    const n = Math.min(150, towers.length), g = new THREE.InstancedBufferGeometry(), pl = new THREE.PlaneGeometry(1, 1); g.index = pl.index; g.attributes.position = pl.attributes.position; g.attributes.uv = pl.attributes.uv;
     const M = new Float32Array(n * 4), D = new Float32Array(n * 4);
     for (let i = 0; i < n; i++) { const b = towers[(r() * towers.length) | 0], s = r() < .5 ? 1 : -1, w = Math.min(26, (b.x1 - b.x0) * .8); M.set([(b.x0 + b.x1) / 2, b.y0 + 10 + r() * Math.min(40, b.y1 - b.y0 - 26), s > 0 ? b.z1 + 1.1 : b.z0 - 1.1, w], i * 4); D.set([s, (r() * 8) | 0, r(), 0], i * 4); }
     g.setAttribute('aM', new THREE.InstancedBufferAttribute(M, 4)); g.setAttribute('aD', new THREE.InstancedBufferAttribute(D, 4)); g.instanceCount = n;
@@ -327,7 +341,7 @@ float d=length(cameraPosition-vP);float px=mix(.72+.28*sin(q.x*560.)*sin(q.y*280
   update(p, detail) {
     this.parts.cull(p, detail);
     for (const m of this.props) { const d = m.boundingSphere.center.distanceTo(p) - m.boundingSphere.radius; m.visible = d < detail * .75 * m.userData.k; if (m.userData.lod) { m.geometry = m.userData.lod[d < 90 ? 0 : 1]; m.castShadow = d < 260; } }
-    this.ads.visible = Math.hypot(p.x, p.z) < 3500;
+    this.ads.visible = Math.hypot(p.x - 300, p.z - 700) < 5200;
   }
 }
 const G2 = [.35, .75, 1];

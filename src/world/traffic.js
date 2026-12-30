@@ -2,7 +2,7 @@
 import * as THREE from 'three';
 import { V, rng, mergeGeos, rand } from '../util.js';
 import { patch } from '../glsl.js';
-import { CITY, PITCH, BRIDGE, height } from './terrain.js';
+import { CITY, SOUTH, DISTRICTS, PITCH, BRIDGE, height, inCity } from './terrain.js';
 
 const tag = (g, id) => { g = g.index ? g.toNonIndexed() : g; const n = g.attributes.position.count, a = new Float32Array(n).fill(id); g.deleteAttribute('uv'); g.setAttribute('aI', new THREE.BufferAttribute(a, 1)); return g; };
 function carGeo(kind) { // length along +Z
@@ -19,11 +19,11 @@ function carGeo(kind) { // length along +Z
 const COLS = [[.55, .56, .58], [.04, .045, .05], [.60, .62, .64], [.12, .13, .15], [.32, .03, .03], [.03, .08, .22], [.62, .40, .05], [.10, .16, .12]];
 
 export class Traffic {
-  constructor(scene, n = 420) {
+  constructor(scene, n = 760) {
     this.scene = scene; const r = rng(3); this.lanes = []; this.cars = [];
-    const X0 = CITY.x0 * PITCH, X1 = CITY.x1 * PITCH, Z0 = CITY.z0 * PITCH, Z1 = CITY.z1 * PITCH;
-    for (let i = CITY.x0; i <= CITY.x1; i++) for (const [o, d] of [[2.6, -1], [6.6, -1], [-2.6, 1], [-6.6, 1]]) this.lanes.push({ ax: 'z', c: i * PITCH - o, d, a: Z0, b: i * PITCH === BRIDGE.x ? BRIDGE.z1 : Z1, cars: [], br: i * PITCH === BRIDGE.x });
-    for (let j = CITY.z0; j <= CITY.z1; j++) for (const [o, d] of [[2.6, 1], [6.6, 1], [-2.6, -1], [-6.6, -1]]) this.lanes.push({ ax: 'x', c: j * PITCH - o, d, a: X0, b: X1, cars: [] });
+    for (const D of DISTRICTS) { const X0 = D.x0 * PITCH, X1 = D.x1 * PITCH, Z0 = D.z0 * PITCH, Z1 = D.z1 * PITCH, br = i => i * PITCH === BRIDGE.x;
+      for (let i = D.x0; i <= D.x1; i++) { if (D === SOUTH && br(i)) continue; for (const [o, d] of [[2.6, -1], [6.6, -1], [-2.6, 1], [-6.6, 1]]) this.lanes.push({ ax: 'z', c: i * PITCH - o, d, a: Z0, b: br(i) ? SOUTH.z1 * PITCH : Z1, cars: [], br: br(i) }); }
+      for (let j = D.z0; j <= D.z1; j++) for (const [o, d] of [[2.6, 1], [6.6, 1], [-2.6, -1], [-6.6, -1]]) this.lanes.push({ ax: 'x', c: j * PITCH - o, d, a: X0, b: X1, cars: [] }); }
     this.meshes = [0, 1, 2].map(k => {
       const m = new THREE.InstancedMesh(carGeo(k), this._mat(), k === 0 ? n : k === 1 ? (n * .5) | 0 : (n * .14) | 0);
       m.frustumCulled = false; m.castShadow = true; m.receiveShadow = true; m.count = 0; m.setColorAt(0, new THREE.Color()); scene.add(m); return m;
@@ -62,7 +62,7 @@ export class Traffic {
   near(p, r) { const o = []; for (const c of this.cars) if (!c.dead && Math.abs(c.pos.x - p.x) < r && Math.abs(c.pos.z - p.z) < r && Math.abs(c.pos.y - p.y) < r) o.push(c); return o; }
   update(dt, time, p, detail, deckAt) {
     const ph = (time / 24) % 1, goZ = ph < .46, goX = ph > .5 && ph < .96;
-    const far = Math.hypot(p.x, p.z) > 5200; for (const m of this.meshes) m.visible = !far; this.ped.visible = p.y < 260 && !far; if (far) return;
+    const far = Math.hypot(p.x - 300, p.z - 700) > 6400; for (const m of this.meshes) m.visible = !far; this.ped.visible = p.y < 260 && !far; if (far) return;
     const m4 = this._m || (this._m = new THREE.Matrix4()), q = this._q || (this._q = new THREE.Quaternion()), e = this._e || (this._e = new THREE.Euler()), S = V(1, 1, 1), O = V(1e-4, 1e-4, 1e-4);
     for (const L of this.lanes) {
       const go = L.ax === 'z' ? goZ : goX, len = L.b - L.a; let ahead = null; const cs = L.cars;
@@ -71,11 +71,11 @@ export class Traffic {
         const c = cs[i]; if (c.dead > 0) { if ((c.dead -= dt) <= 0) { c.dead = 0; c.s = 0; } this.meshes[c.k].setMatrixAt(c.i, m4.compose(c.pos, q.identity(), O)); continue; }
         let lim = c.vmax; if (ahead) lim = Math.min(lim, Math.max(0, (ahead.s - c.s - ahead.len / 2 - c.len / 2 - 2.5) * .9));
         // distance to the next stop line
-        const w = L.d > 0 ? L.a + c.s : L.b - c.s, inG = !L.br || w < BRIDGE.z0;
+        const w = L.d > 0 ? L.a + c.s : L.b - c.s, inG = !L.br || w < BRIDGE.z0 || w > BRIDGE.z1 + 24;
         if (!go && inG) { const u = L.d > 0 ? Math.ceil((w + 18) / PITCH - 1e-6) * PITCH - 18 - w : w - (Math.floor((w - 18) / PITCH + 1e-6) * PITCH + 18); const g = u - c.len / 2; if (g > -1 && g < 60) lim = Math.min(lim, Math.max(0, g * .8)); }
         c.v += Math.max(-9 * dt, Math.min(3.2 * dt, lim - c.v)); c.s += c.v * dt; if (c.s > len) c.s -= len;
         ahead = c;
-        const ww = L.d > 0 ? L.a + c.s : L.b - c.s; let y = CITY.y, pit = 0; if (L.br && ww > BRIDGE.z0) { y = deckAt(ww); pit = -Math.atan((deckAt(ww + 2) - deckAt(ww - 2)) / 4) * L.d; }
+        const ww = L.d > 0 ? L.a + c.s : L.b - c.s; let y = CITY.y, pit = 0; if (L.br && ww > BRIDGE.z0 && ww < BRIDGE.z1) { y = deckAt(ww); pit = -Math.atan((deckAt(ww + 2) - deckAt(ww - 2)) / 4) * L.d; }
         L.ax === 'z' ? c.pos.set(L.c, y, ww) : c.pos.set(ww, y, L.c); e.set(pit, L.ax === 'z' ? (L.d > 0 ? 0 : Math.PI) : (L.d > 0 ? Math.PI / 2 : -Math.PI / 2), 0, 'YXZ');
         c.yaw = e.y; this.meshes[c.k].setMatrixAt(c.i, m4.compose(c.pos, q.setFromEuler(e), S));
       }
@@ -86,7 +86,7 @@ export class Traffic {
       const R = 150; if (!c.on || Math.abs(c.x - p.x) > R * 1.2 || Math.abs(c.z - p.z) > R * 1.2) {
         const alongX = Math.random() < .5, side = Math.random() < .5 ? -1 : 1, off = side * rand(14.2, 16.4), x = p.x + rand(-R, R), z = p.z + rand(-R, R);
         if (alongX) { c.z = Math.round(z / PITCH) * PITCH + off; c.x = x; c.d = Math.random() < .5 ? Math.PI / 2 : -Math.PI / 2; } else { c.x = Math.round(x / PITCH) * PITCH + off; c.z = z; c.d = Math.random() < .5 ? 0 : Math.PI; }
-        c.v = rand(1.1, 1.7); c.on = Math.abs(c.x) < CITY.x1 * PITCH && c.z > CITY.z0 * PITCH && c.z < CITY.z1 * PITCH;
+        c.v = rand(1.1, 1.7); c.on = inCity(c.x, c.z);
       }
       c.x += Math.sin(c.d) * c.v * dt; c.z += Math.cos(c.d) * c.v * dt; e.set(0, c.d, 0); this.ped.setMatrixAt(i, m4.compose(V(c.x, CITY.y, c.z), q.setFromEuler(e), c.on ? S : O));
     }); this.ped.instanceMatrix.needsUpdate = true; }

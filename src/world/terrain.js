@@ -6,10 +6,15 @@ import { patch, NOISE_FN } from '../glsl.js';
 import { PBR, AO_FRAG } from './pbr.js';
 
 export const PITCH = 130, ROAD = 24;
-export const CITY = { x0: -14, x1: 14, z0: -14, z1: 9, y: 8 };      // block index range and street level
+export const CITY = { x0: -15, x1: 20, z0: -17, z1: 9, y: 8 };      // block index range and street level
+export const SOUTH = { x0: -10, x1: 12, z0: 23, z1: 33, y: 8 };     // the borough across the bay
+export const DISTRICTS = [CITY, SOUTH];
+/** Distance to the edge of the flat ground a district stands on (negative inside). */
+const SLABS = DISTRICTS.map(d => ({ x: (d.x0 + d.x1) / 2 * PITCH, z: (d.z0 + d.z1) / 2 * PITCH, hx: (d.x1 - d.x0) / 2 * PITCH + 140, hz: (d.z1 - d.z0) / 2 * PITCH + 140 }));
+export const slabAt = (x, z) => { let m = 1e9; for (const s of SLABS) m = Math.min(m, Math.max(Math.abs(x - s.x) - s.hx, Math.abs(z - s.z) - s.hz)); return m; };
 export const HANGAR = { x: -2620, z: 1180, y: 142 };
 export const LAKE = { x: -1500, z: -3350, r: 300, y: 62 };
-export const BRIDGE = { x: 2 * PITCH, z0: 1000, z1: 2900, deck: 40 };
+export const BRIDGE = { x: 2 * PITCH, z0: 1000, z1: 2980, deck: 40 };
 /** Flattened building pads: outposts and landmarks. */
 export const PADS = [
   { id: 'hangar', x: HANGAR.x, z: HANGAR.z, r: 88, f: 22, h: HANGAR.y },
@@ -17,7 +22,6 @@ export const PADS = [
   { id: 'peak', x: 1500, z: -5200, r: 170, f: 220, h: 780 },
   { id: 'island', x: 3300, z: 4300, r: 430, f: 260, h: 16 },
   { id: 'forest', x: -4600, z: -1100, r: 150, f: 140, h: 120 },
-  { id: 'isle', x: BRIDGE.x, z: 3080, r: 170, f: 200, h: 20 },
 ];
 
 /** Canyon-run gorge: a fixed winding course carved through the mesas, stored as a coarse distance field. */
@@ -56,7 +60,7 @@ function karstHeight(x, z) {
 
 /** Terrain height without the building colliders. */
 export function height(x, z) {
-  const cityD = Math.max(Math.abs(x) - 1960, Math.abs(z + 320) - 1640);     // <0 inside the city slab
+  const cityD = slabAt(x, z);     // <0 inside a city slab
   if (cityD < -20) return CITY.y;
   const d = shoreAt(x) - z;                                                 // inland distance
   let h = d < 0 ? Math.max(-75, d * .16 - 2) : lerp(-2, 9, smooth(0, 90, d));
@@ -93,7 +97,7 @@ export function height(x, z) {
     const q = 1 - Math.hypot(x - ix, z - iz) / (r * (1 + noise(x / 420, z / 420) * .4));
     if (q > -.6) h = Math.max(h, lerp(-60, top * (1 + fbm(x / 300, z / 300, 4)), smooth(-.6, .75, q)));
   };
-  if (d < 100) { isl(260, 3250, 620, 95); isl(3300, 4300, 1050, 60); isl(-2100, 4200, 700, 300); isl(-4300, 3300, 420, 160); }
+  if (d < 100) { isl(3300, 4300, 1050, 60); isl(-2100, 4200, 700, 300); isl(-4300, 3300, 420, 160); }
   // headland that carries the hangar
   const hd = Math.hypot((x - HANGAR.x) * .8, z - HANGAR.z);
   if (hd < 620) h = lerp(h, 142 + fbm(x / 90, z / 90, 4) * 34, smooth(210, 120, hd + noise(x / 50, z / 50) * 34));
@@ -120,7 +124,7 @@ export const waterAt = (x, z) => (Math.hypot(x - LAKE.x, z - LAKE.z) < LAKE.r + 
 export function normalAt(x, z, out = ANY, e = 2) {
   return out.set(height(x - e, z) - height(x + e, z), 2 * e, height(x, z - e) - height(x, z + e)).normalize();
 }
-export const inCity = (x, z) => x > CITY.x0 * PITCH && x < CITY.x1 * PITCH && z > CITY.z0 * PITCH && z < CITY.z1 * PITCH;
+export const inCity = (x, z) => DISTRICTS.some(d => x > d.x0 * PITCH && x < d.x1 * PITCH && z > d.z0 * PITCH && z < d.z1 * PITCH);
 
 const RES = 32;     // quads per chunk side
 const MIN = 128, ROOT = 8192;
@@ -180,7 +184,7 @@ float gRough,gAO=1.;vec3 gEmit,gN=vec3(0.);float gBump;${PBR}${LIMESTONE}`)
   if(p.y<0.)col*=.7;
   // PBR sets: planar on the ground, upright side projections on rock
   Srf S=srf0();float rw=mix(rk,smoothstep(.26,.44,sl+(r1.b-.5)*.24),kw)*(1.-beach);
-  if(dist<uDet&&(max(abs(p.x),abs(p.z))>1980.||p.y>12.||p.y<4.)){
+  if(dist<uDet&&(${SLABS.map(s => `max(abs(p.x-(${s.x.toFixed(1)}))-${s.hx.toFixed(1)},abs(p.z-(${s.z.toFixed(1)}))-${s.hz.toFixed(1)})>20.`).join('&&')}||p.y>12.||p.y<4.)){
     float gw=1.-smoothstep(.55,.95,rw),bedw=(1.-smoothstep(38.,44.,p.y+(b.r-.5)*6.))*kw*smoothstep(2500.,2800.,-p.x),dry=max(desert,beach),hi=smoothstep(420.,760.,alt)*(1.-desert)*.85*(1.-kw*.8);
     float wl=max(woods*.75,kw*smoothstep(.38,.60,b.r*.55+c.b*.45))*(1.-dry),wm=kw*smoothstep(.50,.66,a.r)*(1.-wl)*(1.-dry);
     float wt=(1.-dry)*(1.-bedw)*(1.-hi);
@@ -194,7 +198,7 @@ float gRough,gAO=1.;vec3 gEmit,gN=vec3(0.);float gBump;${PBR}${LIMESTONE}`)
   finish(S,dist);S.a=mix(S.a,vec3(1.),snow*.85);S.g*=1.-snow*.7;
   col*=S.a;gN=S.g;gAO=S.o.r;gRough=mix(S.o.g,.55,snow*.6);gEmit=vec3(0.);{float fp=length(fwidth(p));gBump=r2.b*.55*(1.-smoothstep(.015,.12,fp))+r1.r*1.5*(1.-smoothstep(.12,.9,fp));}
   // --- city streets, drawn analytically so they stay crisp at any altitude ---
-  float ex=max(abs(p.x)-${(CITY.x1 * PITCH + ROAD / 2).toFixed(1)},max(p.z-${(CITY.z1 * PITCH + ROAD / 2).toFixed(1)},${(CITY.z0 * PITCH - ROAD / 2).toFixed(1)}-p.z));
+  float ex=${DISTRICTS.map(d => `max(max(p.x-(${(d.x1 * PITCH + ROAD / 2).toFixed(1)}),(${(d.x0 * PITCH - ROAD / 2).toFixed(1)})-p.x),max(p.z-(${(d.z1 * PITCH + ROAD / 2).toFixed(1)}),(${(d.z0 * PITCH - ROAD / 2).toFixed(1)})-p.z))`).reduce((a, b) => `min(${a},${b})`)};
   if(ex<0.&&p.y<12.&&sl<.02){ gN=vec3(0.);gAO=1.;
     vec2 g=p.xz/${PITCH}.;vec2 id=floor(g+.5);vec2 q=(g-id)*${PITCH}.;vec2 aq=abs(q);     // distance to road centre lines
     float road=max(aal(aq.x,12.),aal(aq.y,12.));
